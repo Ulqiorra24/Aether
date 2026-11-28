@@ -7,6 +7,7 @@
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QMenu>
+#include <QProcess>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
@@ -95,6 +96,23 @@ int main(int argc, char *argv[]) {
                      [showWindow](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
             showWindow();
+    });
+    QObject::connect(&tray, &QSystemTrayIcon::messageClicked, window, [&backend, showWindow]() {
+        showWindow();
+        backend.openUpdateDialog();
+    });
+    QObject::connect(&backend, &Backend::updateNotificationRequested, &tray,
+                     [&tray, icon](const QString &tagName, const QString &releaseNotes) {
+        const QString title = QStringLiteral("Доступно обновление Aether %1").arg(tagName);
+        const QString body = releaseNotes.trimmed().isEmpty()
+            ? QStringLiteral("Нажмите, чтобы скачать и установить обновление.")
+            : releaseNotes.trimmed().left(160);
+        if (tray.isVisible() && QSystemTrayIcon::supportsMessages()) {
+            tray.showMessage(title, body, icon, 8000);
+        } else {
+            QProcess::startDetached(QStringLiteral("notify-send"),
+                                    {QStringLiteral("-a"), QStringLiteral("Aether VPN"), title, body});
+        }
     });
     app.setQuitOnLastWindowClosed(false);
     QObject::connect(&app, &QApplication::lastWindowClosed, &app, [] {

@@ -98,6 +98,9 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&m_supportPollTimer, &QTimer::timeout, this, &Backend::onSupportPollTick);
     m_supportPollTimer.setInterval(4000);
 
+    connect(&m_updatePollTimer, &QTimer::timeout, this, [this]() { checkForUpdates(false); });
+    m_updatePollTimer.setInterval(15 * 60 * 1000);
+
     auto appendCoreOutput = [this](const QString &chunk) {
         const QString out = chunk.trimmed();
         if (out.isEmpty()) return;
@@ -172,6 +175,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
 
     if (qEnvironmentVariableIsEmpty("AETHER_DISABLE_AUTO_UPDATE")) {
         QTimer::singleShot(1500, this, [this]() { checkForUpdates(false); });
+        m_updatePollTimer.start();
     }
 }
 
@@ -1575,8 +1579,9 @@ void Backend::checkForUpdates(bool manual) {
             }
             if (!tagName.isEmpty() && !assetUrl.isEmpty()) {
                 if (isNewerVersion(tagName, appVersion())) {
-                    probeFastestMirror(tagName, assetUrl, body);
+                    probeFastestMirror(tagName, assetUrl, body, manual);
                 } else {
+                    m_latestAvailableTag.clear();
                     m_isCheckingUpdate = false;
                     emit updateStateChanged();
                     if (manual) {
@@ -1607,8 +1612,9 @@ void Backend::fetchArchReleaseFallback(bool manual) {
             if (!tagName.isEmpty()) {
                 if (isNewerVersion(tagName, appVersion())) {
                     const QString ghAsset = QString("https://github.com/Ulqiorra24/Aether-Arch/releases/download/%1/aether-arch-x86_64.tar.gz").arg(tagName);
-                    probeFastestMirror(tagName, ghAsset, notes);
+                    probeFastestMirror(tagName, ghAsset, notes, manual);
                 } else {
+                    m_latestAvailableTag.clear();
                     m_isCheckingUpdate = false;
                     emit updateStateChanged();
                     if (manual) {
@@ -1627,7 +1633,7 @@ void Backend::fetchArchReleaseFallback(bool manual) {
     });
 }
 
-void Backend::probeFastestMirror(const QString &tagName, const QString &githubAssetUrl, const QString &releaseNotes) {
+void Backend::probeFastestMirror(const QString &tagName, const QString &githubAssetUrl, const QString &releaseNotes, bool manual) {
     const qint64 ts = QDateTime::currentMSecsSinceEpoch();
     const QString customUrl = QString("https://app.mikaela-go.ru/download/arch?v=%1").arg(ts);
     const QString githubUrl = githubAssetUrl + (githubAssetUrl.contains('?') ? "&v=" : "?v=") + QString::number(ts);
@@ -1639,9 +1645,11 @@ void Backend::probeFastestMirror(const QString &tagName, const QString &githubAs
     };
     auto state = QSharedPointer<ProbeState>::create();
 
-    auto onOneDone = [this, state, tagName, githubUrl, customUrl, releaseNotes]() {
+    auto onOneDone = [this, state, tagName, githubUrl, customUrl, releaseNotes, manual]() {
         if (--state->remaining > 0) return;
 
+        const bool isNewDiscovery = (tagName != m_latestAvailableTag);
+        m_latestAvailableTag = tagName;
         m_updateTagName = tagName;
         m_updateReleaseNotes = releaseNotes;
         m_updateDownloadUrl = pickFastestMirrorUrl(githubUrl, state->gitMs, customUrl, state->customMs);
@@ -1649,12 +1657,17 @@ void Backend::probeFastestMirror(const QString &tagName, const QString &githubAs
         m_updateStatusText.clear();
         m_updateDownloadedBytes = 0;
         m_updateTotalBytes = 0;
-        m_hasAvailableUpdate = true;
+        if (isNewDiscovery || manual) {
+            m_hasAvailableUpdate = true;
+        }
         m_isCheckingUpdate = false;
 
-        appendLog(m_serviceLog, "UPDATE", QString("Доступно обновление %1 (источник: %2)")
-            .arg(tagName, m_updateDownloadUrl.contains("mikaela-go.ru") ? "app.mikaela-go.ru" : "GitHub"));
-        appendLog(m_pushLog, "UPDATE", QString("Доступно обновление Aether %1").arg(tagName));
+        if (isNewDiscovery) {
+            appendLog(m_serviceLog, "UPDATE", QString("Доступно обновление %1 (источник: %2)")
+                .arg(tagName, m_updateDownloadUrl.contains("mikaela-go.ru") ? "app.mikaela-go.ru" : "GitHub"));
+            appendLog(m_pushLog, "UPDATE", QString("Доступно обновление Aether %1").arg(tagName));
+            emit updateNotificationRequested(tagName, releaseNotes);
+        }
 
         emit updateProgressChanged();
         emit updateStateChanged();
@@ -1690,6 +1703,13 @@ void Backend::dismissUpdate() {
     m_hasAvailableUpdate = false;
     m_updateDownloadError.clear();
     emit updateProgressChanged();
+    emit updateStateChanged();
+}
+
+void Backend::openUpdateDialog() {
+    if (m_latestAvailableTag.isEmpty() || m_updateDownloadUrl.isEmpty()) return;
+    m_updateTagName = m_latestAvailableTag;
+    m_hasAvailableUpdate = true;
     emit updateStateChanged();
 }
 

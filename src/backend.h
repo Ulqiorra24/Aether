@@ -42,6 +42,8 @@ class Backend : public QObject {
     // Auto-Update Properties
     Q_PROPERTY(bool isCheckingUpdate READ isCheckingUpdate NOTIFY updateStateChanged)
     Q_PROPERTY(bool hasAvailableUpdate READ hasAvailableUpdate NOTIFY updateStateChanged)
+    Q_PROPERTY(bool hasPendingUpdateBanner READ hasPendingUpdateBanner NOTIFY updateStateChanged)
+    Q_PROPERTY(QString latestAvailableTag READ latestAvailableTag NOTIFY updateStateChanged)
     Q_PROPERTY(QString updateTagName READ updateTagName NOTIFY updateStateChanged)
     Q_PROPERTY(QString updateReleaseNotes READ updateReleaseNotes NOTIFY updateStateChanged)
     Q_PROPERTY(bool isDownloadingUpdate READ isDownloadingUpdate NOTIFY updateProgressChanged)
@@ -98,6 +100,8 @@ public:
 
     bool isCheckingUpdate() const { return m_isCheckingUpdate; }
     bool hasAvailableUpdate() const { return m_hasAvailableUpdate; }
+    bool hasPendingUpdateBanner() const { return !m_latestAvailableTag.isEmpty(); }
+    QString latestAvailableTag() const { return m_latestAvailableTag; }
     QString updateTagName() const { return m_updateTagName; }
     QString updateReleaseNotes() const { return m_updateReleaseNotes; }
     bool isDownloadingUpdate() const { return m_isDownloadingUpdate; }
@@ -150,6 +154,7 @@ public:
     Q_INVOKABLE void checkForUpdates(bool manual = false);
     Q_INVOKABLE void downloadAndInstallUpdate();
     Q_INVOKABLE void dismissUpdate();
+    Q_INVOKABLE void openUpdateDialog();
 
 signals:
     void isLoggedInChanged();
@@ -175,6 +180,7 @@ signals:
     void paymentError(const QString &error);
     void updateStateChanged();
     void updateProgressChanged();
+    void updateNotificationRequested(const QString &tagName, const QString &releaseNotes);
 
 private slots:
     void onUptimeTick();
@@ -201,7 +207,7 @@ private:
     void appendLog(QString &logStr, const QString &tag, const QString &msg);
     void writeDebugLog(const QString &msg);
     void fetchArchReleaseFallback(bool manual);
-    void probeFastestMirror(const QString &tagName, const QString &githubAssetUrl, const QString &releaseNotes);
+    void probeFastestMirror(const QString &tagName, const QString &githubAssetUrl, const QString &releaseNotes, bool manual);
     void extractAndInstallUpdate(const QString &archivePath, const QString &extractDir);
     void runUpdateInstall(const QString &packageRoot, const QString &archivePath, const QString &extractDir);
     void failUpdate(const QString &errorMsg, const QString &archivePath = QString(), const QString &extractDir = QString());
@@ -210,6 +216,7 @@ private:
     QProcess m_xrayProcess;
     QTimer m_uptimeTimer;
     QTimer m_supportPollTimer;
+    QTimer m_updatePollTimer;
 
     bool m_isLoggedIn = false;
     bool m_isAuthLoading = false;
@@ -260,6 +267,7 @@ private:
     // Auto-Update state
     bool m_isCheckingUpdate = false;
     bool m_hasAvailableUpdate = false;
+    QString m_latestAvailableTag;
     QString m_updateTagName;
     QString m_updateDownloadUrl;
     QString m_updateReleaseNotes;

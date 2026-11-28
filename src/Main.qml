@@ -704,6 +704,46 @@ ApplicationWindow {
                         anchors.margins: 10
                         spacing: 8
 
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: updateBadgeRow.implicitHeight + 10
+                            radius: 8
+                            color: "#223244"
+                            border.color: "#53E5EF"
+                            border.width: 1
+                            visible: backend.hasPendingUpdateBanner
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: backend.openUpdateDialog()
+                            }
+
+                            RowLayout {
+                                id: updateBadgeRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                spacing: 6
+
+                                Rectangle {
+                                    width: 7
+                                    height: 7
+                                    radius: 3.5
+                                    color: "#53E5EF"
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Вышло обновление " + backend.latestAvailableTag
+                                    color: "#53E5EF"
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
@@ -1826,14 +1866,20 @@ ApplicationWindow {
                             height: 60
                             radius: 14
                             color: "#1B1526"
-                            border.color: "#40334F"
+                            border.color: backend.hasPendingUpdateBanner ? "#53E5EF" : "#40334F"
                             border.width: 1
 
                             MouseArea {
                                 anchors.fill: parent
                                 enabled: !backend.isCheckingUpdate && !backend.isDownloadingUpdate
                                 hoverEnabled: true
-                                onClicked: backend.checkForUpdates(true)
+                                onClicked: {
+                                    if (backend.hasPendingUpdateBanner) {
+                                        backend.openUpdateDialog()
+                                    } else {
+                                        backend.checkForUpdates(true)
+                                    }
+                                }
                             }
 
                             RowLayout {
@@ -1862,15 +1908,19 @@ ApplicationWindow {
                                     Text {
                                         Layout.fillWidth: true
                                         wrapMode: Text.Wrap
-                                        text: "Текущая версия: v" + backend.appVersion + " · Прямая загрузка без VPN"
-                                        color: "#C1B6CF"
+                                        text: backend.hasPendingUpdateBanner
+                                            ? ("Вышло обновление " + backend.latestAvailableTag + " · Нажмите для установки")
+                                            : ("Текущая версия: v" + backend.appVersion + " · Прямая загрузка без VPN")
+                                        color: backend.hasPendingUpdateBanner ? "#53E5EF" : "#C1B6CF"
                                         font.pixelSize: 11
                                     }
                                 }
 
                                 Text {
-                                    text: backend.isCheckingUpdate ? "Проверка..." : "Проверить >"
-                                    color: "#D0B5FF"
+                                    text: backend.isCheckingUpdate
+                                        ? "Проверка..."
+                                        : (backend.hasPendingUpdateBanner ? "Обновить >" : "Проверить >")
+                                    color: backend.hasPendingUpdateBanner ? "#53E5EF" : "#D0B5FF"
                                     font.pixelSize: 13
                                     font.bold: true
                                 }

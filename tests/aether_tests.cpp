@@ -253,6 +253,24 @@ private slots:
         QCOMPARE(Backend::pickFastestMirrorUrl(gh, 40, custom, -1), gh);
         QCOMPARE(Backend::pickFastestMirrorUrl(gh, -1, custom, 150), custom);
         QCOMPARE(Backend::pickFastestMirrorUrl(gh, -1, custom, -1), custom);
+
+        // Banner stays hidden when no update is pending; stays visible after dismissUpdate().
+        Backend backend;
+        QVERIFY(!backend.hasPendingUpdateBanner());
+        QVERIFY(!backend.hasAvailableUpdate());
+        backend.m_latestAvailableTag = "v0.3";
+        backend.m_updateTagName = "v0.3";
+        backend.m_updateDownloadUrl = custom;
+        backend.m_hasAvailableUpdate = true;
+        QVERIFY(backend.hasPendingUpdateBanner());
+        QVERIFY(backend.hasAvailableUpdate());
+
+        backend.dismissUpdate();
+        QVERIFY(!backend.hasAvailableUpdate());
+        QVERIFY(backend.hasPendingUpdateBanner());
+
+        backend.openUpdateDialog();
+        QVERIFY(backend.hasAvailableUpdate());
     }
     void testUpdateDomainsBypassVpnEvenWhenBypassRuDisabled() {
         Backend backend;
