@@ -1153,6 +1153,7 @@ void Backend::onUptimeTick() {
 
 void Backend::onSupportPollTick() {
     if (m_isLoggedIn) {
+        fetchNews();
         fetchSupportMessages();
     }
 }
@@ -1186,10 +1187,14 @@ void Backend::applyNews(const QJsonArray &arr) {
         }
     }
 
-    m_newsList = nextList;
-    m_unreadNewsCount = unread;
-    emit newsListChanged();
-    emit unreadNewsCountChanged();
+    if (m_newsList != nextList) {
+        m_newsList = nextList;
+        emit newsListChanged();
+    }
+    if (m_unreadNewsCount != unread) {
+        m_unreadNewsCount = unread;
+        emit unreadNewsCountChanged();
+    }
 }
 
 void Backend::fetchNews() {

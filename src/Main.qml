@@ -646,6 +646,7 @@ ApplicationWindow {
                                     win.activeTab = modelData.idx
                                     if (modelData.idx === 2) {
                                         backend.markNewsRead()
+                                        backend.fetchNews()
                                     }
                                 }
                             }
