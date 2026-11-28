@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Aether VPN
+Comment=VPN client
+Comment[ru]=Клиент VPN
+Exec=/opt/aether/bin/aether
+Icon=aether-vpn
+Terminal=false
+Categories=Network;
+StartupWMClass=aether-vpn

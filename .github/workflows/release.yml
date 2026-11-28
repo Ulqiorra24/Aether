@@ -1,0 +1,78 @@
+name: Build and Release Aether Arch
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aether-arch-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Read version from VERSION
+      id: version
+      shell: bash
+      run: |
+        set -euo pipefail
+        ver=$(tr -d ' \r\n' < VERSION)
+        if [[ -z "$ver" ]]; then
+          echo "Error: VERSION file is empty" >&2
+          exit 1
+        fi
+        printf 'name=%s\n' "$ver" >> "$GITHUB_OUTPUT"
+
+    - name: Build and test inside Arch Linux container
+      run: |
+        set -euo pipefail
+        mkdir -p dist
+        docker run --rm -v "$PWD:/src" -w /src archlinux:latest bash -exc '
+          pacman -Syu --noconfirm --needed base-devel qt6-base qt6-declarative qt6-svg qt6-wayland libcap
+          useradd -m builder
+          rm -rf /tmp/aether-work
+          cp -a /src /tmp/aether-work
+          rm -rf /tmp/aether-work/build /tmp/aether-work/.git /tmp/aether-work/.github /tmp/aether-work/dist
+          chown -R builder:builder /tmp/aether-work
+          su - builder -c "cd /tmp/aether-work && ./bin/build && ./bin/test"
+          rm -rf /tmp/aether-work/build
+          mkdir -p /tmp/pkg/aether
+          cp -a /tmp/aether-work/. /tmp/pkg/aether/
+          tar -C /tmp/pkg -czf /src/dist/aether-arch-x86_64.tar.gz aether
+        '
+
+    - name: Upload Archive Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: aether-arch-${{ steps.version.outputs.name }}-x86_64
+        path: dist/aether-arch-x86_64.tar.gz
+
+    - name: Publish GitHub Release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        RELEASE_VERSION: ${{ steps.version.outputs.name }}
+      run: |
+        set -euo pipefail
+        if gh release view "v$RELEASE_VERSION" >/dev/null 2>&1; then
+          gh release upload "v$RELEASE_VERSION" dist/aether-arch-x86_64.tar.gz --clobber
+        else
+          gh release create "v$RELEASE_VERSION" dist/aether-arch-x86_64.tar.gz \
+            --target "${{ github.sha }}" \
+            --title "Aether Arch v$RELEASE_VERSION" \
+            --notes "Релиз Aether VPN для Arch Linux v$RELEASE_VERSION" \
+            --latest
+        fi
+
+    - name: Notify website of release update
+      run: |
+        echo "Notifying website https://app.mikaela-go.ru/api/sync-release?target=arch..."
+        curl -fsS --max-time 30 "https://app.mikaela-go.ru/api/sync-release?target=arch" || true
