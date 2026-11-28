@@ -56,6 +56,25 @@ QString Backend::coreVersion() const {
     return m_coreVersion;
 }
 
+void Backend::appendLog(QString &logStr, const QString &tag, const QString &msg) {
+    const QString trimmed = msg.trimmed();
+    if (trimmed.isEmpty()) return;
+
+    const QString ts = QDateTime::currentDateTime().toString("dd.MM HH:mm:ss");
+    const QString line = tag.isEmpty()
+        ? QString("[%1] %2").arg(ts, trimmed)
+        : QString("[%1] [%2] %3").arg(ts, tag, trimmed);
+    if (!logStr.isEmpty()) logStr += '\n';
+    logStr += line;
+
+    constexpr int kMaxLogChars = 45000;
+    if (logStr.size() > kMaxLogChars) {
+        const int cut = logStr.indexOf('\n', logStr.size() - kMaxLogChars);
+        logStr = (cut >= 0) ? logStr.mid(cut + 1) : logStr.right(kMaxLogChars);
+    }
+    emit logsChanged();
+}
+
 void Backend::writeDebugLog(const QString &msg) {
     QFile logFile("/tmp/aether_debug.log");
     if (logFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
@@ -68,54 +87,83 @@ void Backend::writeDebugLog(const QString &msg) {
 Backend::Backend(QObject *parent) : QObject(parent) {
     writeDebugLog("=== Aether VPN Backend Initialized ===");
 
+    connect(this, &Backend::toastRequested, this, [this](const QString &msg) {
+        appendLog(m_pushLog, "PUSH", msg);
+    });
+
     connect(&m_uptimeTimer, &QTimer::timeout, this, &Backend::onUptimeTick);
     m_uptimeTimer.setInterval(1000);
 
     connect(&m_supportPollTimer, &QTimer::timeout, this, &Backend::onSupportPollTick);
     m_supportPollTimer.setInterval(4000);
 
-    connect(&m_xrayProcess, &QProcess::readyReadStandardOutput, this, [this]() {
+    auto appendCoreOutput = [this](const QString &chunk) {
+        const QString out = chunk.trimmed();
+        if (out.isEmpty()) return;
+        if (!m_coreLog.isEmpty()) m_coreLog += '\n';
+        m_coreLog += out;
+        constexpr int kMaxLogChars = 45000;
+        if (m_coreLog.size() > kMaxLogChars) {
+            const int cut = m_coreLog.indexOf('\n', m_coreLog.size() - kMaxLogChars);
+            m_coreLog = (cut >= 0) ? m_coreLog.mid(cut + 1) : m_coreLog.right(kMaxLogChars);
+        }
+        const QStringList lines = out.split('\n', Qt::SkipEmptyParts);
+        for (const QString &line : lines) {
+            if (line.contains("tun-in", Qt::CaseInsensitive) ||
+                line.contains("accepted", Qt::CaseInsensitive) ||
+                line.contains("outbound", Qt::CaseInsensitive) ||
+                line.contains("dialing", Qt::CaseInsensitive) ||
+                line.contains("reality", Qt::CaseInsensitive)) {
+                appendLog(m_tunnelLog, "XRAY", line);
+            }
+        }
+        emit logsChanged();
+    };
+
+    connect(&m_xrayProcess, &QProcess::readyReadStandardOutput, this, [this, appendCoreOutput]() {
         const QString out = QString::fromUtf8(m_xrayProcess.readAllStandardOutput()).trimmed();
         if (!out.isEmpty()) {
-            m_coreLog += "\n" + out;
             writeDebugLog("[CORE STDOUT] " + out);
-            emit logsChanged();
+            appendCoreOutput(out);
         }
     });
 
-    connect(&m_xrayProcess, &QProcess::readyReadStandardError, this, [this]() {
+    connect(&m_xrayProcess, &QProcess::readyReadStandardError, this, [this, appendCoreOutput]() {
         const QString err = QString::fromUtf8(m_xrayProcess.readAllStandardError()).trimmed();
         if (!err.isEmpty()) {
-            m_coreLog += "\n" + err;
             writeDebugLog("[CORE STDERR] " + err);
-            emit logsChanged();
+            appendCoreOutput(err);
         }
     });
 
     connect(&m_xrayProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
         Q_UNUSED(err);
         const QString errStr = m_xrayProcess.errorString();
-        m_mainLog += QString("\n[%1] [UI]: [ERROR] Core process error: %2")
-                         .arg(QDateTime::currentDateTime().toString("dd.MM HH:mm:ss"))
-                         .arg(errStr);
+        appendLog(m_mainLog, "ERROR", "Core process error: " + errStr);
+        appendLog(m_serviceLog, "XRAY", "Ошибка процесса ядра: " + errStr);
         writeDebugLog("[CORE PROCESS ERROR] " + errStr);
-        emit logsChanged();
     });
 
     loadSettings();
+    appendLog(m_mainLog, "APP", QString("Клиент Aether v%1 запущен (%2)").arg(appVersion(), coreVersion()));
+    appendLog(m_serviceLog, "SVC", "Инициализированы службы опроса (4с) и мониторинга интерфейса");
 
     connect(&m_xrayProcess, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
             this, [this](int code, QProcess::ExitStatus) {
+        appendLog(m_serviceLog, "XRAY", QString("Ядро Xray завершило работу (код %1)").arg(code));
         if (m_stopping) return;
         m_uptimeTimer.stop();
         m_connectionState = "Error";
+        appendLog(m_mainLog, "VPN", QString("Ядро неожиданно остановилось (код %1)").arg(code));
         writeDebugLog(QString("Core exited with code %1").arg(code));
         emit connectionStateChanged();
         emit toastRequested(tr("Ядро VPN остановилось. Подробности в журнале."));
     });
 
     if (m_isLoggedIn && !m_userEmail.isEmpty()) {
+        appendLog(m_mainLog, "AUTH", QString("Восстановлена сессия: %1").arg(m_userEmail));
         m_supportPollTimer.start();
+        appendLog(m_serviceLog, "POLL", "Запущен фоновый опрос новостей и поддержки (4с)");
         fetchNews();
         fetchSupportMessages();
         fetchSubscription();
@@ -252,6 +300,8 @@ void Backend::fetchSubscription() {
 
     const QString username = m_userEmail.section('@', 0, 0).trimmed();
     QUrl url(QString("https://mikaela-go.ru/sub/%1").arg(username.isEmpty() ? m_userEmail : username));
+    appendLog(m_subLog, "SUB", "Запрос подписки с mikaela-go.ru...");
+    appendLog(m_serviceLog, "HTTP", "GET /sub/" + (username.isEmpty() ? m_userEmail : username));
 
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::UserAgentHeader, "Aether-Linux");
@@ -283,12 +333,14 @@ void Backend::fetchSubscription() {
                 ? tr("Подписка не содержит поддерживаемых серверов VLESS")
                 : tr("Список серверов обновился"));
 
-            const QString timeStr = QDateTime::currentDateTime().toString("dd.MM.yyyy HH:mm:ss");
-            m_subLog += QString("\n[%1] Subscription update successful from mikaela-go.ru: %2 bytes")
-                            .arg(timeStr)
-                            .arg(decodedData.size());
-            emit logsChanged();
+            appendLog(m_subLog, "SUB",
+                      QString("Подписка обновлена: %1 байт, узлов: %2, осталось: %3 дн.")
+                          .arg(decodedData.size())
+                          .arg(m_rawNodes.size())
+                          .arg(m_subExpireDays));
         } else {
+            appendLog(m_subLog, "ERR", "Не удалось обновить подписку: " + reply->errorString());
+            appendLog(m_serviceLog, "HTTP", "Ошибка /sub: " + reply->errorString());
             emit toastRequested(tr("Не удалось обновить подписку: %1").arg(reply->errorString()));
         }
     });
@@ -435,7 +487,9 @@ void Backend::handleAuthSuccess(const QString &email, const QJsonObject &data) {
     emit userInfoChanged();
     emit authChallengeIdChanged();
 
+    appendLog(m_mainLog, "AUTH", QString("Вход выполнен: %1").arg(email));
     m_supportPollTimer.start();
+    appendLog(m_serviceLog, "POLL", "Запущен фоновый опрос новостей и поддержки (4с)");
     fetchNews();
     fetchSupportMessages();
     fetchSubscription();
@@ -744,6 +798,7 @@ void Backend::createPaymentUrl(int months, const QString &promoCode, const QStri
 void Backend::logout() {
     stopVpn();
     m_supportPollTimer.stop();
+    m_serviceSupportLogged = false;
     m_isLoggedIn = false;
     m_userEmail = "";
     m_userToken = "";
@@ -757,6 +812,8 @@ void Backend::logout() {
         }
     }
 
+    appendLog(m_mainLog, "AUTH", "Выход из аккаунта");
+    appendLog(m_serviceLog, "POLL", "Фоновый опрос остановлен");
     emit isLoggedInChanged();
     emit userInfoChanged();
     emit supportMessagesChanged();
@@ -766,6 +823,7 @@ void Backend::logout() {
 void Backend::setSelectedServer(const QString &server) {
     if (m_selectedServer != server) {
         m_selectedServer = server;
+        appendLog(m_mainLog, "UI", "Выбран сервер: " + server);
         emit selectedServerChanged();
         measurePing();
     }
@@ -792,11 +850,12 @@ void Backend::startVpn() {
     auto fail = [this](const QString &message) {
         m_connectionState = "Error";
         writeDebugLog(message);
-        m_mainLog += "\n" + message;
-        emit logsChanged();
+        appendLog(m_mainLog, "ERROR", message);
+        appendLog(m_tunnelLog, "ERROR", message);
         emit connectionStateChanged();
         emit toastRequested(message);
     };
+    appendLog(m_mainLog, "VPN", "Подключение к " + m_selectedServer);
     // Two system-wide tunnels can route into one another. Keep the existing VPN intact.
     for (const auto &iface : QNetworkInterface::allInterfaces()) {
         if (iface.flags().testFlag(QNetworkInterface::IsUp) &&
@@ -818,6 +877,7 @@ void Backend::startVpn() {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert("XRAY_LOCATION_ASSET", QFileInfo(corePath).absolutePath());
     m_xrayProcess.setProcessEnvironment(env);
+    appendLog(m_coreLog, "CORE", "Проверка конфигурации: " + m_configPath);
     QProcess check;
     check.setProcessEnvironment(env);
     check.start(corePath, {"run", "-test", "-config", m_configPath});
@@ -827,11 +887,14 @@ void Backend::startVpn() {
         fail(tr("Xray отклонил конфигурацию: %1").arg(QString::fromUtf8(check.readAllStandardError())));
         return;
     }
+    appendLog(m_coreLog, "CORE", "Запуск ядра: " + corePath);
+    appendLog(m_serviceLog, "XRAY", "Старт процесса Xray...");
     m_xrayProcess.start(corePath, {"run", "-config", m_configPath});
     if (!m_xrayProcess.waitForStarted(3000)) {
         fail(tr("Не удалось запустить Xray: %1").arg(m_xrayProcess.errorString()));
         return;
     }
+    appendLog(m_tunnelLog, "TUN", "Ожидание поднятия интерфейса aether-xray и проверка трафика...");
     // Verify an HTTPS response through this core's SOCKS listener before showing Connected.
     const int generation = ++m_connectionGeneration;
     QTimer::singleShot(700, this, [this, generation]() {
@@ -845,10 +908,12 @@ void Backend::startVpn() {
         connect(reply, &QNetworkReply::finished, this, [this, reply, probe, generation]() {
             const bool ok = reply->error() == QNetworkReply::NoError &&
                             reply->readAll().contains("ip=");
+            const QString errText = reply->errorString();
             reply->deleteLater();
             probe->deleteLater();
             if (generation != m_connectionGeneration || m_connectionState != "Connecting") return;
             if (!ok || m_xrayProcess.state() != QProcess::Running) {
+                appendLog(m_tunnelLog, "ERR", "HTTPS-проверка через 127.0.0.1:20808 не прошла: " + errText);
                 stopVpn();
                 m_connectionState = "Error";
                 emit connectionStateChanged();
@@ -860,6 +925,8 @@ void Backend::startVpn() {
             m_trafficTimer.invalidate();
             updateTrafficSpeed();
             m_uptimeTimer.start();
+            appendLog(m_tunnelLog, "TUN", "Туннель aether-xray активен, HTTPS-трафик подтверждён");
+            appendLog(m_mainLog, "VPN", "Подключено: " + m_selectedServer);
             writeDebugLog("VPN HTTPS connectivity verified");
             emit connectionStateChanged();
             emit toastRequested(tr("Подключено к %1").arg(m_selectedServer));
@@ -868,6 +935,9 @@ void Backend::startVpn() {
 }
 
 void Backend::stopVpn() {
+    const bool wasActive = (m_connectionState != "Disconnected") ||
+                           (m_xrayProcess.state() != QProcess::NotRunning);
+    const QString prevUptime = m_uptimeFormatted;
     ++m_connectionGeneration;
     m_stopping = true;
     if (m_xrayProcess.state() != QProcess::NotRunning) {
@@ -885,6 +955,10 @@ void Backend::stopVpn() {
     m_trafficTimer.invalidate();
     m_downSpeedStr = "0 Б/с";
     m_upSpeedStr = "0 Б/с";
+    if (wasActive) {
+        appendLog(m_mainLog, "VPN", "VPN отключён");
+        appendLog(m_tunnelLog, "TUN", QString("Туннель остановлен (длительность: %1)").arg(prevUptime));
+    }
     emit connectionStateChanged();
     emit uptimeChanged();
     emit speedChanged();
@@ -1085,6 +1159,14 @@ bool Backend::generateXrayConfig() {
     file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     const QByteArray json = QJsonDocument(xrayConfig).toJson();
     if (file.write(json) != json.size() || !file.commit()) return false;
+    const int port = QUrl(selectedUri).port(443);
+    appendLog(m_tunnelLog, "TUN",
+              QString("Сформирован конфиг (%1:%2, DNS=%3, LAN=%4, RU=%5)")
+                  .arg(host)
+                  .arg(port)
+                  .arg(m_dnsProvider)
+                  .arg(m_bypassLan ? "on" : "off")
+                  .arg(m_bypassRu ? "on" : "off"));
     writeDebugLog("Prepared Xray config for " + host + " (credentials omitted)");
     return true;
 }
@@ -1195,6 +1277,13 @@ void Backend::applyNews(const QJsonArray &arr) {
         m_unreadNewsCount = unread;
         emit unreadNewsCountChanged();
     }
+    if (m_lastLoggedNewsCount != nextList.size()) {
+        m_lastLoggedNewsCount = nextList.size();
+        appendLog(m_serviceLog, "NEWS", QString("Получено новостей: %1 (непрочитанных: %2)").arg(nextList.size()).arg(unread));
+        if (unread > 0) {
+            appendLog(m_pushLog, "NEWS", QString("Доступны новые новости: %1").arg(unread));
+        }
+    }
 }
 
 void Backend::fetchNews() {
@@ -1214,6 +1303,8 @@ void Backend::fetchNews() {
                 arr = doc.array();
             }
             applyNews(arr);
+        } else {
+            appendLog(m_serviceLog, "HTTP", "Ошибка /api/news: " + reply->errorString());
         }
     });
 }
@@ -1287,6 +1378,18 @@ void Backend::applySupportMessages(const QJsonArray &arr) {
         m_supportMessages = filtered;
         emit supportMessagesChanged();
     }
+    if (!m_serviceSupportLogged) {
+        m_serviceSupportLogged = true;
+        appendLog(m_serviceLog, "SUPPORT", QString("Синхронизация чата поддержки активна (сообщений: %1)").arg(filtered.size()));
+    }
+    for (const QVariant &item : std::as_const(filtered)) {
+        const QVariantMap map = item.toMap();
+        const qint64 msgId = map.value("id").toLongLong();
+        if (map.value("isAdmin").toBool() && msgId > m_lastLoggedSupportAdminId) {
+            m_lastLoggedSupportAdminId = msgId;
+            appendLog(m_pushLog, "SUPPORT", "Ответ поддержки: " + map.value("text").toString());
+        }
+    }
 }
 
 void Backend::fetchSupportMessages() {
@@ -1313,6 +1416,8 @@ void Backend::fetchSupportMessages() {
             if (doc.isObject()) {
                 applySupportMessages(doc.object().value("messages").toArray());
             }
+        } else {
+            appendLog(m_serviceLog, "HTTP", "Ошибка /api/support: " + reply->errorString());
         }
     });
 }

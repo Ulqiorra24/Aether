@@ -214,6 +214,28 @@ private slots:
             QCOMPARE(restarted.unreadNewsCount(), 1);
         }
     }
+    void testLogCategoriesPopulatedAndCapped() {
+        Backend backend;
+        QVERIFY(!backend.mainLog().isEmpty());
+        QVERIFY(!backend.serviceLog().isEmpty());
+        QVERIFY(backend.coreLog().isEmpty());
+
+        backend.parseSubscriptionContent(uri("xhttp", "🇵🇱 Node1"));
+        backend.setSelectedServer("🇵🇱 Польша");
+        QVERIFY(backend.generateXrayConfig());
+        QVERIFY(!backend.tunnelLog().isEmpty());
+
+        emit backend.toastRequested("Тест пуш-лога");
+        QVERIFY(backend.pushLog().contains("Тест пуш-лога"));
+
+        QString buf;
+        for (int i = 0; i < 1200; ++i) {
+            backend.appendLog(buf, "TEST", QString("Line %1 0123456789abcdef0123456789abcdef").arg(i));
+        }
+        QVERIFY(buf.size() <= 45000);
+        QVERIFY(buf.contains("Line 1199"));
+        QVERIFY(!buf.contains("Line 0 "));
+    }
 };
 QTEST_MAIN(AetherTests)
 #include "aether_tests.moc"

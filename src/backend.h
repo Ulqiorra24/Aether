@@ -201,6 +201,9 @@ private:
     QString m_downSpeedStr = "0 Б/с";
     QString m_upSpeedStr = "0 Б/с";
     mutable QString m_coreVersion;
+    qint64 m_lastLoggedSupportAdminId = 0;
+    int m_lastLoggedNewsCount = -1;
+    bool m_serviceSupportLogged = false;
 
     // Logs
     QString m_mainLog;

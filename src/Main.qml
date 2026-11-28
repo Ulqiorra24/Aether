@@ -1836,6 +1836,8 @@ ApplicationWindow {
         onVisibleChanged: {
             if (visible) {
                 win.activeLogCategory = 0
+                logFlickable.autoFollow = true
+                Qt.callLater(logFlickable.scrollToBottom)
             }
         }
 
@@ -1918,7 +1920,11 @@ ApplicationWindow {
 
                             MouseArea {
                                 anchors.fill: parent
-                                onClicked: win.activeLogCategory = index
+                                onClicked: {
+                                    win.activeLogCategory = index
+                                    logFlickable.autoFollow = true
+                                    Qt.callLater(logFlickable.scrollToBottom)
+                                }
                             }
                         }
                     }
@@ -1933,38 +1939,71 @@ ApplicationWindow {
                     border.color: "#40334F"
                     border.width: 1
 
-                    ScrollView {
-                        id: logScrollView
+                    Text {
+                        anchors.centerIn: parent
+                        visible: logArea.text === ""
+                        text: "Записей в этом разделе пока нет"
+                        color: "#81718F"
+                        font.pixelSize: 13
+                    }
+
+                    Flickable {
+                        id: logFlickable
                         anchors.fill: parent
                         anchors.margins: 12
                         clip: true
+                        contentWidth: width
+                        contentHeight: logArea.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
 
-                        property bool isAtBottom: true
+                        property bool autoFollow: true
+                        property bool programmaticScroll: false
 
-                        ScrollBar.vertical.onPositionChanged: {
-                            const currentPos = logScrollView.ScrollBar.vertical.position
-                            const pageSize = logScrollView.ScrollBar.vertical.size
-                            logScrollView.isAtBottom = (currentPos + pageSize) >= 0.94
+                        function scrollToBottom() {
+                            programmaticScroll = true
+                            contentY = Math.max(0, contentHeight - height)
+                            programmaticScroll = false
                         }
 
-                        TextArea {
+                        function updateAutoFollow() {
+                            if (programmaticScroll) return
+                            if (contentHeight <= height) {
+                                autoFollow = true
+                            } else {
+                                autoFollow = (contentY + height) >= (contentHeight - 24)
+                            }
+                        }
+
+                        onContentYChanged: updateAutoFollow()
+                        onMovementEnded: updateAutoFollow()
+                        onContentHeightChanged: {
+                            if (autoFollow) {
+                                scrollToBottom()
+                            } else {
+                                const maxY = Math.max(0, contentHeight - height)
+                                if (contentY > maxY) {
+                                    programmaticScroll = true
+                                    contentY = maxY
+                                    programmaticScroll = false
+                                }
+                            }
+                        }
+
+                        ScrollBar.vertical: ScrollBar {
+                            policy: ScrollBar.AsNeeded
+                        }
+
+                        TextEdit {
                             id: logArea
-                            width: logScrollView.availableWidth
+                            width: logFlickable.width - 12
                             color: "#DDDDDD"
                             font.family: "Monospace"
                             font.pixelSize: 12
                             readOnly: true
                             selectByMouse: true
+                            activeFocusOnPress: false
+                            cursorVisible: false
                             wrapMode: TextEdit.Wrap
-
-                            onTextChanged: {
-                                if (logScrollView.isAtBottom) {
-                                    Qt.callLater(function() {
-                                        logArea.cursorPosition = logArea.text.length
-                                        logScrollView.ScrollBar.vertical.position = 1.0 - logScrollView.ScrollBar.vertical.size
-                                    })
-                                }
-                            }
 
                             text: {
                                 switch(win.activeLogCategory) {
