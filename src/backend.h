@@ -39,6 +39,17 @@ class Backend : public QObject {
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString coreVersion READ coreVersion CONSTANT)
 
+    // Auto-Update Properties
+    Q_PROPERTY(bool isCheckingUpdate READ isCheckingUpdate NOTIFY updateStateChanged)
+    Q_PROPERTY(bool hasAvailableUpdate READ hasAvailableUpdate NOTIFY updateStateChanged)
+    Q_PROPERTY(QString updateTagName READ updateTagName NOTIFY updateStateChanged)
+    Q_PROPERTY(QString updateReleaseNotes READ updateReleaseNotes NOTIFY updateStateChanged)
+    Q_PROPERTY(bool isDownloadingUpdate READ isDownloadingUpdate NOTIFY updateProgressChanged)
+    Q_PROPERTY(QString updateStatusText READ updateStatusText NOTIFY updateProgressChanged)
+    Q_PROPERTY(qint64 updateDownloadedBytes READ updateDownloadedBytes NOTIFY updateProgressChanged)
+    Q_PROPERTY(qint64 updateTotalBytes READ updateTotalBytes NOTIFY updateProgressChanged)
+    Q_PROPERTY(QString updateDownloadError READ updateDownloadError NOTIFY updateProgressChanged)
+
     // Traffic Speed Properties
     Q_PROPERTY(QString downSpeedStr READ downSpeedStr NOTIFY speedChanged)
     Q_PROPERTY(QString upSpeedStr READ upSpeedStr NOTIFY speedChanged)
@@ -85,6 +96,19 @@ public:
     QString appVersion() const;
     QString coreVersion() const;
 
+    bool isCheckingUpdate() const { return m_isCheckingUpdate; }
+    bool hasAvailableUpdate() const { return m_hasAvailableUpdate; }
+    QString updateTagName() const { return m_updateTagName; }
+    QString updateReleaseNotes() const { return m_updateReleaseNotes; }
+    bool isDownloadingUpdate() const { return m_isDownloadingUpdate; }
+    QString updateStatusText() const { return m_updateStatusText; }
+    qint64 updateDownloadedBytes() const { return m_updateDownloadedBytes; }
+    qint64 updateTotalBytes() const { return m_updateTotalBytes; }
+    QString updateDownloadError() const { return m_updateDownloadError; }
+
+    static bool isNewerVersion(const QString &remote, const QString &current);
+    static QString pickFastestMirrorUrl(const QString &githubUrl, qint64 githubPingMs, const QString &customUrl, qint64 customPingMs);
+
     QString downSpeedStr() const { return m_downSpeedStr; }
     QString upSpeedStr() const { return m_upSpeedStr; }
 
@@ -123,6 +147,9 @@ public:
     Q_INVOKABLE void createPaymentUrl(int months, const QString &promoCode, const QString &targetUser);
     Q_INVOKABLE void measurePing();
     Q_INVOKABLE void generateReport();
+    Q_INVOKABLE void checkForUpdates(bool manual = false);
+    Q_INVOKABLE void downloadAndInstallUpdate();
+    Q_INVOKABLE void dismissUpdate();
 
 signals:
     void isLoggedInChanged();
@@ -146,6 +173,8 @@ signals:
     void toastRequested(const QString &message);
     void authError(const QString &error);
     void paymentError(const QString &error);
+    void updateStateChanged();
+    void updateProgressChanged();
 
 private slots:
     void onUptimeTick();
@@ -171,6 +200,11 @@ private:
     void parseSubscriptionContent(const QString &content);
     void appendLog(QString &logStr, const QString &tag, const QString &msg);
     void writeDebugLog(const QString &msg);
+    void fetchArchReleaseFallback(bool manual);
+    void probeFastestMirror(const QString &tagName, const QString &githubAssetUrl, const QString &releaseNotes);
+    void extractAndInstallUpdate(const QString &archivePath, const QString &extractDir);
+    void runUpdateInstall(const QString &packageRoot, const QString &archivePath, const QString &extractDir);
+    void failUpdate(const QString &errorMsg, const QString &archivePath = QString(), const QString &extractDir = QString());
 
     QNetworkAccessManager m_nam;
     QProcess m_xrayProcess;
@@ -222,4 +256,16 @@ private:
     bool m_killSwitch = true;
     bool m_autoConnect = false;
     QString m_dnsProvider = "AdGuard (Семейный)";
+
+    // Auto-Update state
+    bool m_isCheckingUpdate = false;
+    bool m_hasAvailableUpdate = false;
+    QString m_updateTagName;
+    QString m_updateDownloadUrl;
+    QString m_updateReleaseNotes;
+    bool m_isDownloadingUpdate = false;
+    QString m_updateStatusText;
+    qint64 m_updateDownloadedBytes = 0;
+    qint64 m_updateTotalBytes = 0;
+    QString m_updateDownloadError;
 };

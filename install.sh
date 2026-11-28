@@ -15,16 +15,24 @@ if [[ ${1:-} != --install ]]; then
         echo "Run bash install.sh as your regular user. It requests sudo after building." >&2
         exit 1
     fi
+    use_prebuilt=false
+    if [[ -x "$root/build/aether" ]] && QT_QPA_PLATFORM=offscreen "$root/build/aether" --version >/dev/null 2>&1; then
+        use_prebuilt=true
+    fi
     missing_pkgs=()
-    for cmd in qmake6 make g++ setcap; do
-        if ! command -v "$cmd" >/dev/null; then
-            case "$cmd" in
-                qmake6) missing_pkgs+=(qt6-base) ;;
-                make|g++) missing_pkgs+=(base-devel) ;;
-                setcap) missing_pkgs+=(libcap) ;;
-            esac
-        fi
-    done
+    if [[ $use_prebuilt == false ]]; then
+        for cmd in qmake6 make g++ setcap; do
+            if ! command -v "$cmd" >/dev/null; then
+                case "$cmd" in
+                    qmake6) missing_pkgs+=(qt6-base) ;;
+                    make|g++) missing_pkgs+=(base-devel) ;;
+                    setcap) missing_pkgs+=(libcap) ;;
+                esac
+            fi
+        done
+    elif ! command -v setcap >/dev/null; then
+        missing_pkgs+=(libcap)
+    fi
     if command -v pacman >/dev/null 2>&1; then
         for pkg in qt6-base qt6-declarative qt6-svg qt6-wayland libcap; do
             if ! pacman -Q "$pkg" >/dev/null 2>&1; then
@@ -43,13 +51,15 @@ if [[ ${1:-} != --install ]]; then
         fi
         sudo pacman -S --needed --noconfirm "${unique_pkgs[@]}"
     fi
-    build_log=$(mktemp)
-    if ! sh "$root/bin/build" >"$build_log" 2>&1; then
-        cat "$build_log" >&2
+    if [[ $use_prebuilt == false ]]; then
+        build_log=$(mktemp)
+        if ! sh "$root/bin/build" >"$build_log" 2>&1; then
+            cat "$build_log" >&2
+            rm -f "$build_log"
+            exit 1
+        fi
         rm -f "$build_log"
-        exit 1
     fi
-    rm -f "$build_log"
     exec sudo -- /usr/bin/bash "$root/install.sh" --install
 fi
 

@@ -6,7 +6,12 @@ mkdir -p "$ROOT/build/tests"
 cd "$ROOT/build/tests"
 
 if [ -f "$ROOT/tests/aether_tests.pro" ]; then
+    CUR_VER="$(tr -d ' \r\n' < "$ROOT/VERSION")"
+    if [ ! -f .built_version ] || [ "$(cat .built_version)" != "$CUR_VER" ]; then
+        rm -f aether_tests.o backend.o moc_backend.o aether_tests
+    fi
     qmake6 "$ROOT/tests/aether_tests.pro"
     make -j"$(nproc)"
+    printf '%s\n' "$CUR_VER" > .built_version
     QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME=generic ./aether_tests
 fi

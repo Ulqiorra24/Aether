@@ -1819,6 +1819,63 @@ ApplicationWindow {
                                 }
                             }
                         }
+
+                        // Setting 7: Check for App Updates
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 60
+                            radius: 14
+                            color: "#1B1526"
+                            border.color: "#40334F"
+                            border.width: 1
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: !backend.isCheckingUpdate && !backend.isDownloadingUpdate
+                                hoverEnabled: true
+                                onClicked: backend.checkForUpdates(true)
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 12
+
+                                Text {
+                                    text: "🔄"
+                                    font.pixelSize: 18
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    spacing: 2
+                                    Text {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.Wrap
+                                        text: "Обновление приложения"
+                                        color: "#F6F0FF"
+                                        font.pixelSize: 14
+                                        font.bold: true
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.Wrap
+                                        text: "Текущая версия: v" + backend.appVersion + " · Прямая загрузка без VPN"
+                                        color: "#C1B6CF"
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                Text {
+                                    text: backend.isCheckingUpdate ? "Проверка..." : "Проверить >"
+                                    color: "#D0B5FF"
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2424,6 +2481,226 @@ ApplicationWindow {
                             win.showSupportClearDialog = false
                             backend.clearSupportChatLocal()
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 7. APP UPDATE MODAL DIALOG
+    // =========================================================================
+    Rectangle {
+        anchors.fill: parent
+        color: "#B0000000"
+        visible: backend.hasAvailableUpdate
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                if (!backend.isDownloadingUpdate) backend.dismissUpdate()
+            }
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 40, 440)
+            implicitHeight: updateModalCol.implicitHeight + 44
+            radius: 24
+            color: "#1B1526"
+            border.color: "#7041A4"
+            border.width: 1
+
+            MouseArea { anchors.fill: parent }
+
+            ColumnLayout {
+                id: updateModalCol
+                anchors.fill: parent
+                anchors.margins: 22
+                spacing: 14
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Rectangle {
+                        width: 40
+                        height: 40
+                        radius: 20
+                        color: "#33224C"
+                        border.color: "#7041A4"
+                        border.width: 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "🚀"
+                            font.pixelSize: 18
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Доступно обновление (" + backend.updateTagName + ")"
+                            color: "#F6F0FF"
+                            font.pixelSize: 17
+                            font.bold: true
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Текущая версия: v" + backend.appVersion
+                            color: "#C1B6CF"
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Найдена новая версия Aether VPN. Хотите скачать и обновить приложение прямо сейчас?"
+                    color: "#C1B6CF"
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: updateProgressCol.implicitHeight + 20
+                    radius: 12
+                    color: "#2B2239"
+                    border.color: "#40334F"
+                    visible: backend.isDownloadingUpdate
+
+                    ColumnLayout {
+                        id: updateProgressCol
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 8
+
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            indeterminate: backend.updateTotalBytes <= 0
+                            from: 0
+                            to: 1
+                            value: backend.updateTotalBytes > 0 ? Math.min(1, Math.max(0, backend.updateDownloadedBytes / backend.updateTotalBytes)) : 0
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: {
+                                if (backend.updateTotalBytes > 0) {
+                                    var pct = Math.round((backend.updateDownloadedBytes / backend.updateTotalBytes) * 100);
+                                    var dlMb = (backend.updateDownloadedBytes / (1024 * 1024)).toFixed(1);
+                                    var totMb = (backend.updateTotalBytes / (1024 * 1024)).toFixed(1);
+                                    return pct + "% · " + dlMb + " МБ из " + totMb + " МБ";
+                                }
+                                if (backend.updateDownloadedBytes > 0 && backend.updateStatusText === "Скачивание обновления...") {
+                                    var mb = (backend.updateDownloadedBytes / (1024 * 1024)).toFixed(1);
+                                    return "Загрузка: " + mb + " МБ...";
+                                }
+                                return backend.updateStatusText !== "" ? backend.updateStatusText : "Подготовка обновления...";
+                            }
+                            color: "#D0B5FF"
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: updateErrText.implicitHeight + 16
+                    radius: 10
+                    color: "#421820"
+                    border.color: "#FF4757"
+                    visible: backend.updateDownloadError !== ""
+
+                    Text {
+                        id: updateErrText
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        text: backend.updateDownloadError
+                        color: "#FF4757"
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: Math.min(updateNotesText.implicitHeight + 20, 160)
+                    radius: 12
+                    color: "#140F1E"
+                    border.color: "#40334F"
+                    visible: backend.updateReleaseNotes !== ""
+
+                    Flickable {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        clip: true
+                        contentWidth: width
+                        contentHeight: updateNotesText.implicitHeight
+
+                        Text {
+                            id: updateNotesText
+                            width: parent.width
+                            text: backend.updateReleaseNotes
+                            color: "#C1B6CF"
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    Button {
+                        Layout.fillWidth: true
+                        height: 44
+                        enabled: !backend.isDownloadingUpdate
+                        opacity: enabled ? 1.0 : 0.5
+                        contentItem: Text {
+                            text: "Позже"
+                            color: "#F6F0FF"
+                            font.bold: true
+                            font.pixelSize: 14
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            color: "#2B2239"
+                            radius: 12
+                            border.color: "#40334F"
+                            border.width: 1
+                        }
+                        onClicked: backend.dismissUpdate()
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        height: 44
+                        enabled: !backend.isDownloadingUpdate
+                        opacity: enabled ? 1.0 : 0.7
+                        contentItem: Text {
+                            text: backend.isDownloadingUpdate ? "Обновление..." : "Скачать и обновить"
+                            color: "#301451"
+                            font.bold: true
+                            font.pixelSize: 14
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            color: "#D0B5FF"
+                            radius: 12
+                        }
+                        onClicked: backend.downloadAndInstallUpdate()
                     }
                 }
             }

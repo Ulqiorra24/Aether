@@ -43,7 +43,10 @@ jobs:
           rm -rf /tmp/aether-work/build /tmp/aether-work/.git /tmp/aether-work/.github /tmp/aether-work/dist
           chown -R builder:builder /tmp/aether-work
           su - builder -c "cd /tmp/aether-work && ./bin/build && ./bin/test"
+          cp /tmp/aether-work/build/aether /tmp/aether-prebuilt
           rm -rf /tmp/aether-work/build
+          mkdir -p /tmp/aether-work/build
+          mv /tmp/aether-prebuilt /tmp/aether-work/build/aether
           mkdir -p /tmp/pkg/aether
           cp -a /tmp/aether-work/. /tmp/pkg/aether/
           tar -C /tmp/pkg -czf /src/dist/aether-arch-x86_64.tar.gz aether

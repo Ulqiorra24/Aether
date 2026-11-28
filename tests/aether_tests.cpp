@@ -23,6 +23,7 @@ private slots:
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, isolatedSettings.path());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, isolatedSettings.path());
         qputenv("XDG_RUNTIME_DIR", isolatedSettings.path().toUtf8());
+        qputenv("AETHER_DISABLE_AUTO_UPDATE", "1");
     }
     void init() {
         QSettings settings("AetherVPN", "LinuxApp");
@@ -174,7 +175,7 @@ private slots:
     }
     void testVersionInfoExposed() {
         Backend backend;
-        QCOMPARE(backend.appVersion(), QString("0.1"));
+        QCOMPARE(backend.appVersion(), QStringLiteral(AETHER_APP_VERSION));
         QVERIFY(backend.coreVersion().startsWith("Xray-core v"));
     }
     void testNewsReadPersistsAcrossRestart() {
@@ -235,6 +236,51 @@ private slots:
         QVERIFY(buf.size() <= 45000);
         QVERIFY(buf.contains("Line 1199"));
         QVERIFY(!buf.contains("Line 0 "));
+    }
+    void testUpdateVersionComparisonAndMirrorSelection() {
+        QVERIFY(Backend::isNewerVersion("v0.2", "0.1"));
+        QVERIFY(Backend::isNewerVersion("0.10", "0.2"));
+        QVERIFY(Backend::isNewerVersion("1.0.0", "0.9.9"));
+        QVERIFY(!Backend::isNewerVersion("v0.1", "0.1"));
+        QVERIFY(!Backend::isNewerVersion("0.1", "0.2"));
+        QVERIFY(!Backend::isNewerVersion("0.1.0", "0.1"));
+
+        const QString gh = "https://github.com/Ulqiorra24/Aether-Arch/releases/download/v0.2/aether-arch-x86_64.tar.gz";
+        const QString custom = "https://app.mikaela-go.ru/download/arch";
+        QCOMPARE(Backend::pickFastestMirrorUrl(gh, 120, custom, 80), custom);
+        QCOMPARE(Backend::pickFastestMirrorUrl(gh, 80, custom, 80), custom);
+        QCOMPARE(Backend::pickFastestMirrorUrl(gh, 40, custom, 150), gh);
+        QCOMPARE(Backend::pickFastestMirrorUrl(gh, 40, custom, -1), gh);
+        QCOMPARE(Backend::pickFastestMirrorUrl(gh, -1, custom, 150), custom);
+        QCOMPARE(Backend::pickFastestMirrorUrl(gh, -1, custom, -1), custom);
+    }
+    void testUpdateDomainsBypassVpnEvenWhenBypassRuDisabled() {
+        Backend backend;
+        backend.parseSubscriptionContent(uri("xhttp", "🇵🇱 Node1"));
+        backend.setSelectedServer("🇵🇱 Польша");
+        backend.setBypassRu(false);
+        QVERIFY(backend.generateXrayConfig());
+
+        QFile file(backend.m_configPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto config = QJsonDocument::fromJson(file.readAll()).object();
+        const auto rules = config["routing"].toObject()["rules"].toArray();
+
+        QStringList directDomains;
+        for (const auto &r : rules) {
+            const auto obj = r.toObject();
+            if (obj["outboundTag"].toString() == "direct") {
+                for (const auto &d : obj["domain"].toArray()) {
+                    directDomains.append(d.toString());
+                }
+            }
+        }
+        QVERIFY(directDomains.contains("domain:mikaela-go.ru"));
+        QVERIFY(directDomains.contains("domain:app.mikaela-go.ru"));
+        QVERIFY(directDomains.contains("domain:github.com"));
+        QVERIFY(directDomains.contains("domain:githubusercontent.com"));
+        QVERIFY(directDomains.contains("domain:objects.githubusercontent.com"));
+        QVERIFY(directDomains.contains("domain:release-assets.githubusercontent.com"));
     }
 };
 QTEST_MAIN(AetherTests)

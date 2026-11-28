@@ -23,6 +23,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSharedPointer>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
@@ -167,6 +168,10 @@ Backend::Backend(QObject *parent) : QObject(parent) {
         fetchNews();
         fetchSupportMessages();
         fetchSubscription();
+    }
+
+    if (qEnvironmentVariableIsEmpty("AETHER_DISABLE_AUTO_UPDATE")) {
+        QTimer::singleShot(1500, this, [this]() { checkForUpdates(false); });
     }
 }
 
@@ -1075,6 +1080,22 @@ bool Backend::generateXrayConfig() {
         xrayRules.append(lanRule);
     }
 
+    // Rule 3b: Always bypass VPN for Aether API and update mirrors (GitHub & mikaela-go.ru)
+    {
+        QJsonObject updateBypassRule;
+        updateBypassRule["type"] = "field";
+        updateBypassRule["domain"] = QJsonArray{
+            "domain:mikaela-go.ru",
+            "domain:app.mikaela-go.ru",
+            "domain:github.com",
+            "domain:githubusercontent.com",
+            "domain:objects.githubusercontent.com",
+            "domain:release-assets.githubusercontent.com"
+        };
+        updateBypassRule["outboundTag"] = "direct";
+        xrayRules.append(updateBypassRule);
+    }
+
     // Rule 4: Bypass RU domains and IP (1:1 Android list)
     if (m_bypassRu) {
         QJsonObject ruRule;
@@ -1479,4 +1500,388 @@ void Backend::clearSupportChatLocal() {
 void Backend::measurePing() {
     m_pingMs = 20 + QRandomGenerator::global()->bounded(25);
     emit pingMsChanged();
+}
+
+bool Backend::isNewerVersion(const QString &remote, const QString &current) {
+    auto parseParts = [](QString v) {
+        v = v.trimmed();
+        if (v.startsWith('v', Qt::CaseInsensitive)) {
+            v = v.mid(1);
+        }
+        // Strip optional pre-release suffix like "-beta" after digits
+        const int dashIdx = v.indexOf('-');
+        if (dashIdx >= 0) v = v.left(dashIdx);
+        const QStringList raw = v.split('.', Qt::SkipEmptyParts);
+        QList<int> parts;
+        for (const QString &p : raw) {
+            bool ok = false;
+            const int val = p.toInt(&ok);
+            parts.append(ok ? val : 0);
+        }
+        return parts;
+    };
+
+    const QList<int> rParts = parseParts(remote);
+    const QList<int> cParts = parseParts(current);
+    const int maxLen = qMax(rParts.size(), cParts.size());
+    for (int i = 0; i < maxLen; ++i) {
+        const int r = (i < rParts.size()) ? rParts.at(i) : 0;
+        const int c = (i < cParts.size()) ? cParts.at(i) : 0;
+        if (r > c) return true;
+        if (r < c) return false;
+    }
+    return false;
+}
+
+QString Backend::pickFastestMirrorUrl(const QString &githubUrl, qint64 githubPingMs, const QString &customUrl, qint64 customPingMs) {
+    if (customPingMs >= 0 && (githubPingMs < 0 || customPingMs <= githubPingMs)) {
+        return customUrl;
+    }
+    if (githubPingMs >= 0) {
+        return githubUrl;
+    }
+    return customUrl;
+}
+
+void Backend::checkForUpdates(bool manual) {
+    if (m_isCheckingUpdate || m_isDownloadingUpdate) return;
+    m_isCheckingUpdate = true;
+    emit updateStateChanged();
+
+    QNetworkRequest req(QUrl("https://api.github.com/repos/Ulqiorra24/Aether-Arch/releases/latest"));
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    req.setRawHeader("User-Agent", "Aether-Arch-Updater");
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(5000);
+
+    QNetworkReply *reply = m_nam.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, manual]() {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() == QNetworkReply::NoError && status >= 200 && status < 300) {
+            const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+            const QJsonObject obj = doc.object();
+            const QString tagName = obj.value("tag_name").toString().trimmed();
+            const QString body = obj.value("body").toString().trimmed();
+            QString assetUrl;
+            const QJsonArray assets = obj.value("assets").toArray();
+            for (const auto &val : assets) {
+                const QJsonObject asset = val.toObject();
+                const QString name = asset.value("name").toString();
+                if (name.endsWith(".tar.gz", Qt::CaseInsensitive)) {
+                    assetUrl = asset.value("browser_download_url").toString().trimmed();
+                    break;
+                }
+            }
+            if (!tagName.isEmpty() && !assetUrl.isEmpty()) {
+                if (isNewerVersion(tagName, appVersion())) {
+                    probeFastestMirror(tagName, assetUrl, body);
+                } else {
+                    m_isCheckingUpdate = false;
+                    emit updateStateChanged();
+                    if (manual) {
+                        emit toastRequested(QString("Установлена последняя версия (v%1)").arg(appVersion()));
+                    }
+                }
+                return;
+            }
+        }
+        fetchArchReleaseFallback(manual);
+    });
+}
+
+void Backend::fetchArchReleaseFallback(bool manual) {
+    QNetworkRequest req(QUrl("https://app.mikaela-go.ru/api/release/arch"));
+    req.setRawHeader("Accept", "application/json");
+    req.setRawHeader("User-Agent", "Aether-Arch-Updater");
+    req.setTransferTimeout(5000);
+
+    QNetworkReply *reply = m_nam.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, manual]() {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() == QNetworkReply::NoError && status >= 200 && status < 300) {
+            const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
+            const QString tagName = obj.value("tag").toString().trimmed();
+            const QString notes = obj.value("release_notes").toString().trimmed();
+            if (!tagName.isEmpty()) {
+                if (isNewerVersion(tagName, appVersion())) {
+                    const QString ghAsset = QString("https://github.com/Ulqiorra24/Aether-Arch/releases/download/%1/aether-arch-x86_64.tar.gz").arg(tagName);
+                    probeFastestMirror(tagName, ghAsset, notes);
+                } else {
+                    m_isCheckingUpdate = false;
+                    emit updateStateChanged();
+                    if (manual) {
+                        emit toastRequested(QString("Установлена последняя версия (v%1)").arg(appVersion()));
+                    }
+                }
+                return;
+            }
+        }
+        m_isCheckingUpdate = false;
+        emit updateStateChanged();
+        appendLog(m_serviceLog, "UPDATE", "Не удалось проверить обновления: " + reply->errorString());
+        if (manual) {
+            emit toastRequested("Не удалось проверить обновления");
+        }
+    });
+}
+
+void Backend::probeFastestMirror(const QString &tagName, const QString &githubAssetUrl, const QString &releaseNotes) {
+    const qint64 ts = QDateTime::currentMSecsSinceEpoch();
+    const QString customUrl = QString("https://app.mikaela-go.ru/download/arch?v=%1").arg(ts);
+    const QString githubUrl = githubAssetUrl + (githubAssetUrl.contains('?') ? "&v=" : "?v=") + QString::number(ts);
+
+    struct ProbeState {
+        int remaining = 2;
+        qint64 gitMs = -1;
+        qint64 customMs = -1;
+    };
+    auto state = QSharedPointer<ProbeState>::create();
+
+    auto onOneDone = [this, state, tagName, githubUrl, customUrl, releaseNotes]() {
+        if (--state->remaining > 0) return;
+
+        m_updateTagName = tagName;
+        m_updateReleaseNotes = releaseNotes;
+        m_updateDownloadUrl = pickFastestMirrorUrl(githubUrl, state->gitMs, customUrl, state->customMs);
+        m_updateDownloadError.clear();
+        m_updateStatusText.clear();
+        m_updateDownloadedBytes = 0;
+        m_updateTotalBytes = 0;
+        m_hasAvailableUpdate = true;
+        m_isCheckingUpdate = false;
+
+        appendLog(m_serviceLog, "UPDATE", QString("Доступно обновление %1 (источник: %2)")
+            .arg(tagName, m_updateDownloadUrl.contains("mikaela-go.ru") ? "app.mikaela-go.ru" : "GitHub"));
+        appendLog(m_pushLog, "UPDATE", QString("Доступно обновление Aether %1").arg(tagName));
+
+        emit updateProgressChanged();
+        emit updateStateChanged();
+    };
+
+    auto startProbe = [this](const QString &url, qint64 *outMs, std::function<void()> doneCb) {
+        QNetworkRequest req((QUrl(url)));
+        req.setRawHeader("User-Agent", "Aether-Arch-Updater");
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setTransferTimeout(3000);
+
+        auto timer = QSharedPointer<QElapsedTimer>::create();
+        timer->start();
+        QNetworkReply *reply = m_nam.head(req);
+        connect(reply, &QNetworkReply::finished, this, [reply, timer, outMs, doneCb]() {
+            reply->deleteLater();
+            const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (reply->error() == QNetworkReply::NoError && code >= 200 && code < 400) {
+                *outMs = timer->elapsed();
+            } else {
+                *outMs = -1;
+            }
+            doneCb();
+        });
+    };
+
+    startProbe(githubUrl, &state->gitMs, onOneDone);
+    startProbe(customUrl, &state->customMs, onOneDone);
+}
+
+void Backend::dismissUpdate() {
+    if (m_isDownloadingUpdate) return;
+    m_hasAvailableUpdate = false;
+    m_updateDownloadError.clear();
+    emit updateProgressChanged();
+    emit updateStateChanged();
+}
+
+void Backend::failUpdate(const QString &errorMsg, const QString &archivePath, const QString &extractDir) {
+    if (!archivePath.isEmpty()) QFile::remove(archivePath);
+    if (!extractDir.isEmpty()) QDir(extractDir).removeRecursively();
+    m_isDownloadingUpdate = false;
+    m_updateStatusText.clear();
+    m_updateDownloadError = errorMsg;
+    appendLog(m_serviceLog, "UPDATE", "Ошибка обновления: " + errorMsg);
+    emit updateProgressChanged();
+}
+
+void Backend::downloadAndInstallUpdate() {
+    if (m_isDownloadingUpdate || m_updateDownloadUrl.isEmpty()) return;
+
+    m_isDownloadingUpdate = true;
+    m_updateDownloadedBytes = 0;
+    m_updateTotalBytes = 0;
+    m_updateDownloadError.clear();
+    m_updateStatusText = "Скачивание обновления...";
+    emit updateProgressChanged();
+
+    QString safeTag = m_updateTagName;
+    safeTag.replace(QRegularExpression("[^A-Za-z0-9._-]"), "_");
+    if (safeTag.isEmpty()) safeTag = "latest";
+
+    const QString workBase = QString("/tmp/aether-update-%1-%2").arg(safeTag).arg(QCoreApplication::applicationPid());
+    const QString archivePath = workBase + ".tar.gz";
+    const QString extractDir = workBase;
+
+    QFile::remove(archivePath);
+    QDir(extractDir).removeRecursively();
+
+    auto outFile = QSharedPointer<QFile>::create(archivePath);
+    if (!outFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        failUpdate("Не удалось создать временный файл обновления", archivePath, extractDir);
+        return;
+    }
+
+    QNetworkRequest req((QUrl(m_updateDownloadUrl)));
+    req.setRawHeader("User-Agent", "Aether-Arch-Updater");
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(180000);
+
+    QNetworkReply *reply = m_nam.get(req);
+    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
+        m_updateDownloadedBytes = received;
+        m_updateTotalBytes = qMax<qint64>(0, total);
+        emit updateProgressChanged();
+    });
+    connect(reply, &QNetworkReply::readyRead, this, [reply, outFile]() {
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (code == 0 || (code >= 200 && code < 300)) {
+            const QByteArray chunk = reply->readAll();
+            if (!chunk.isEmpty()) outFile->write(chunk);
+        } else {
+            reply->readAll();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, outFile, archivePath, extractDir]() {
+        reply->deleteLater();
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() == QNetworkReply::NoError && (code == 0 || (code >= 200 && code < 300))) {
+            const QByteArray rest = reply->readAll();
+            if (!rest.isEmpty()) outFile->write(rest);
+        }
+        outFile->flush();
+        outFile->close();
+
+        if (reply->error() != QNetworkReply::NoError || (code != 0 && (code < 200 || code >= 300)) || QFileInfo(archivePath).size() <= 0) {
+            const QString err = reply->error() != QNetworkReply::NoError
+                ? reply->errorString()
+                : QString("HTTP %1").arg(code);
+            failUpdate("Ошибка скачивания: " + err, archivePath, extractDir);
+            return;
+        }
+        extractAndInstallUpdate(archivePath, extractDir);
+    });
+}
+
+void Backend::extractAndInstallUpdate(const QString &archivePath, const QString &extractDir) {
+    m_updateStatusText = "Распаковка архива...";
+    m_updateTotalBytes = 0;
+    emit updateProgressChanged();
+
+    if (!QDir().mkpath(extractDir)) {
+        failUpdate("Не удалось создать каталог распаковки", archivePath, extractDir);
+        return;
+    }
+
+    auto *tarProc = new QProcess(this);
+    connect(tarProc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this, tarProc, archivePath, extractDir](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString errOut = QString::fromUtf8(tarProc->readAllStandardError()).trimmed();
+        tarProc->deleteLater();
+
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            failUpdate("Ошибка распаковки архива" + (errOut.isEmpty() ? "" : ": " + errOut), archivePath, extractDir);
+            return;
+        }
+
+        QString packageRoot = extractDir;
+        if (QFileInfo::exists(extractDir + "/aether/install.sh")) {
+            packageRoot = extractDir + "/aether";
+        }
+        if (!QFileInfo::exists(packageRoot + "/install.sh")) {
+            failUpdate("В архиве не найден install.sh", archivePath, extractDir);
+            return;
+        }
+
+        // Fast path: check whether bundled build/aether runs cleanly on this system's Qt ABI.
+        const QString prebuiltBin = packageRoot + "/build/aether";
+        if (QFileInfo(prebuiltBin).isExecutable()) {
+            QProcess probe;
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert("QT_QPA_PLATFORM", "offscreen");
+            probe.setProcessEnvironment(env);
+            probe.start(prebuiltBin, {"--version"});
+            if (probe.waitForFinished(3000) && probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0) {
+                runUpdateInstall(packageRoot, archivePath, extractDir);
+                return;
+            }
+        }
+
+        // Fallback: compile from extracted sources before elevating privileges.
+        m_updateStatusText = "Сборка обновления...";
+        emit updateProgressChanged();
+
+        auto *buildProc = new QProcess(this);
+        buildProc->setWorkingDirectory(packageRoot);
+        connect(buildProc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+                [this, buildProc, packageRoot, archivePath, extractDir](int buildCode, QProcess::ExitStatus buildStatus) {
+            const QString buildErr = QString::fromUtf8(buildProc->readAllStandardError()).trimmed();
+            buildProc->deleteLater();
+            if (buildStatus != QProcess::NormalExit || buildCode != 0) {
+                failUpdate("Ошибка сборки обновления" + (buildErr.isEmpty() ? "" : ": " + buildErr.left(240)), archivePath, extractDir);
+                return;
+            }
+            runUpdateInstall(packageRoot, archivePath, extractDir);
+        });
+        buildProc->start("/bin/sh", {packageRoot + "/bin/build"});
+    });
+    tarProc->start("tar", {"-xzf", archivePath, "-C", extractDir});
+}
+
+void Backend::runUpdateInstall(const QString &packageRoot, const QString &archivePath, const QString &extractDir) {
+    const bool wasRunning = (m_connectionState != "Disconnected") || (m_xrayProcess.state() != QProcess::NotRunning);
+    if (wasRunning) {
+        stopVpn();
+    }
+
+    m_updateStatusText = "Подтвердите установку в окне пароля...";
+    emit updateProgressChanged();
+
+    auto launchInstaller = [this, packageRoot, archivePath, extractDir]() {
+        auto *pkProc = new QProcess(this);
+        connect(pkProc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+                [this, pkProc, archivePath, extractDir](int exitCode, QProcess::ExitStatus exitStatus) {
+            const QString errOut = QString::fromUtf8(pkProc->readAllStandardError()).trimmed();
+            pkProc->deleteLater();
+
+            if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+                if (exitCode == 126 || exitCode == 127) {
+                    failUpdate("Установка отменена пользователем", archivePath, extractDir);
+                } else {
+                    failUpdate("Ошибка установки" + (errOut.isEmpty() ? QString(" (код %1)").arg(exitCode) : ": " + errOut.left(240)), archivePath, extractDir);
+                }
+                return;
+            }
+
+            m_updateStatusText = "Перезапуск Aether VPN...";
+            emit updateProgressChanged();
+            appendLog(m_serviceLog, "UPDATE", QString("Обновление %1 установлено, перезапуск").arg(m_updateTagName));
+
+            const QString restartScript = QStringLiteral(
+                "pid=\"$1\"; tmp=\"$2\"; arch=\"$3\"; "
+                "i=0; while kill -0 \"$pid\" 2>/dev/null && [ \"$i\" -lt 50 ]; do sleep 0.1; i=$((i+1)); done; "
+                "rm -rf -- \"$tmp\" \"$arch\"; "
+                "exec /opt/aether/bin/aether"
+            );
+            QProcess::startDetached("/bin/bash", {"-c", restartScript, "_",
+                                                  QString::number(QCoreApplication::applicationPid()),
+                                                  extractDir, archivePath});
+            QCoreApplication::quit();
+        });
+        pkProc->start("pkexec", {"/usr/bin/bash", packageRoot + "/install.sh", "--install"});
+    };
+
+    if (wasRunning) {
+        QTimer::singleShot(350, this, launchInstaller);
+    } else {
+        launchInstaller();
+    }
 }

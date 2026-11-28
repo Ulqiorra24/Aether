@@ -1,5 +1,6 @@
 // Aether VPN Linux Client (Omarchy / Arch Linux)
 
+#include <cstdio>
 #include <QApplication>
 #include <QFileInfo>
 #include <QLocalServer>
@@ -24,6 +25,11 @@
 #endif
 
 int main(int argc, char *argv[]) {
+    if (argc > 1 && qstrcmp(argv[1], "--version") == 0) {
+        std::printf("Aether %s\n", AETHER_APP_VERSION);
+        return 0;
+    }
+
     QApplication app(argc, argv);
     app.setApplicationName("aether");
     app.setApplicationVersion(QStringLiteral(AETHER_APP_VERSION));
