@@ -51,6 +51,11 @@ ApplicationWindow {
                 win.showPaymentModal = true
             }
         }
+        function onNewsListChanged() {
+            if (win.activeTab === 2) {
+                backend.markNewsRead()
+            }
+        }
     }
 
     // =========================================================================

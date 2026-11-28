@@ -177,6 +177,43 @@ private slots:
         QCOMPARE(backend.appVersion(), QString("0.1"));
         QVERIFY(backend.coreVersion().startsWith("Xray-core v"));
     }
+    void testNewsReadPersistsAcrossRestart() {
+        auto makeNews = [](int id, const QString &title) {
+            QJsonObject obj;
+            obj["id"] = id;
+            obj["title"] = title;
+            obj["text"] = "Body " + title;
+            obj["created_at"] = 1795890000 + id;
+            return obj;
+        };
+
+        const QJsonArray initialNews{
+            makeNews(1, "First"),
+            makeNews(2, "Second")
+        };
+
+        {
+            Backend backend;
+            backend.applyNews(initialNews);
+            QCOMPARE(backend.unreadNewsCount(), 2);
+
+            backend.markNewsRead();
+            QCOMPARE(backend.unreadNewsCount(), 0);
+        }
+
+        // Reopening app with same news keeps badge at 0.
+        {
+            Backend restarted;
+            restarted.applyNews(initialNews);
+            QCOMPARE(restarted.unreadNewsCount(), 0);
+
+            // Adding a new news item triggers badge = 1.
+            QJsonArray updatedNews = initialNews;
+            updatedNews.append(makeNews(3, "Third"));
+            restarted.applyNews(updatedNews);
+            QCOMPARE(restarted.unreadNewsCount(), 1);
+        }
+    }
 };
 QTEST_MAIN(AetherTests)
 #include "aether_tests.moc"

@@ -752,7 +752,7 @@ void Backend::logout() {
     QSettings settings("AetherVPN", "LinuxApp");
     const QStringList keys = settings.allKeys();
     for (const QString &key : keys) {
-        if (!key.startsWith("last_cleared_support_")) {
+        if (!key.startsWith("last_cleared_support_") && key != "last_read_news_id") {
             settings.remove(key);
         }
     }
@@ -1157,6 +1157,41 @@ void Backend::onSupportPollTick() {
     }
 }
 
+void Backend::applyNews(const QJsonArray &arr) {
+    QSettings settings("AetherVPN", "LinuxApp");
+    const qint64 lastReadId = settings.value("last_read_news_id", 0).toLongLong();
+
+    QVariantList nextList;
+    int unread = 0;
+    for (const auto &val : arr) {
+        const QJsonObject newsObj = val.toObject();
+        const qint64 id = newsObj.value("id").toVariant().toLongLong();
+
+        QVariantMap map;
+        map["id"] = id;
+        map["text"] = newsObj.value("text").toString();
+
+        const qint64 ts = newsObj.value("created_at").toVariant().toLongLong();
+        if (ts > 0) {
+            map["date"] = QDateTime::fromSecsSinceEpoch(ts).toString("dd.MM.yyyy HH:mm");
+        } else {
+            map["date"] = newsObj.value("date").toString("Сегодня");
+        }
+
+        map["title"] = newsObj.value("title").toString("Новость Aether");
+        nextList.append(map);
+
+        if (id > lastReadId) {
+            ++unread;
+        }
+    }
+
+    m_newsList = nextList;
+    m_unreadNewsCount = unread;
+    emit newsListChanged();
+    emit unreadNewsCountChanged();
+}
+
 void Backend::fetchNews() {
     QNetworkRequest req(QUrl("https://mikaela-go.ru/api/news"));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -1173,34 +1208,25 @@ void Backend::fetchNews() {
             } else if (doc.isArray()) {
                 arr = doc.array();
             }
-
-            m_newsList.clear();
-            for (const auto &val : arr) {
-                QJsonObject newsObj = val.toObject();
-                QVariantMap map;
-                map["id"] = newsObj.value("id").toInt();
-                map["text"] = newsObj.value("text").toString();
-
-                const qint64 ts = newsObj.value("created_at").toVariant().toLongLong();
-                if (ts > 0) {
-                    map["date"] = QDateTime::fromSecsSinceEpoch(ts).toString("dd.MM.yyyy HH:mm");
-                } else {
-                    map["date"] = newsObj.value("date").toString("Сегодня");
-                }
-
-                map["title"] = newsObj.value("title").toString("Новость Aether");
-                m_newsList.append(map);
-            }
-            m_unreadNewsCount = m_newsList.size();
-            emit newsListChanged();
-            emit unreadNewsCountChanged();
+            applyNews(arr);
         }
     });
 }
 
 void Backend::markNewsRead() {
-    m_unreadNewsCount = 0;
-    emit unreadNewsCountChanged();
+    QSettings settings("AetherVPN", "LinuxApp");
+    qint64 maxId = settings.value("last_read_news_id", 0).toLongLong();
+    for (const QVariant &item : std::as_const(m_newsList)) {
+        maxId = qMax(maxId, item.toMap().value("id").toLongLong());
+    }
+    if (maxId > 0) {
+        settings.setValue("last_read_news_id", maxId);
+        settings.sync();
+    }
+    if (m_unreadNewsCount != 0) {
+        m_unreadNewsCount = 0;
+        emit unreadNewsCountChanged();
+    }
 }
 
 QString Backend::supportClearUserKey() const {

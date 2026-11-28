@@ -163,6 +163,7 @@ private:
     QString supportClearUserKey() const;
     qint64 lastClearedSupportTime() const;
     qint64 lastClearedSupportId() const;
+    void applyNews(const QJsonArray &arr);
     void applySupportMessages(const QJsonArray &arr);
     void saveSettings();
     void loadSettings();
