@@ -1467,8 +1467,10 @@ void Backend::sendSupportMessage(const QString &text) {
         reply->deleteLater();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (reply->error() == QNetworkReply::NoError && httpStatus >= 200 && httpStatus < 300) {
+            appendLog(m_serviceLog, "SUPPORT", "Сообщение в поддержку отправлено");
             fetchSupportMessages();
         } else {
+            appendLog(m_serviceLog, "HTTP", QString("Ошибка отправки в поддержку (HTTP %1): %2").arg(httpStatus).arg(reply->errorString()));
             emit toastRequested("Ошибка отправки сообщения (HTTP " + QString::number(httpStatus) + ")");
         }
     });

@@ -28,9 +28,11 @@ ApplicationWindow {
     property int selectedMonths: 1
     property int activeLogCategory: 0
 
-    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: toast.show("Справка: Q — Выход, Space — Подключить/Отключить, Ctrl+R — Отчёт логов") }
-    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: win.close() }
-    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; onActivated: backend.toggleConnection() }
+    readonly property bool isTextInputFocused: win.activeFocusItem !== null && typeof win.activeFocusItem.insert === "function"
+
+    Shortcut { sequence: "?"; enabled: !win.isTextInputFocused; context: Qt.ApplicationShortcut; onActivated: toast.show("Справка: Q — Выход, Space — Подключить/Отключить, Ctrl+R — Отчёт логов") }
+    Shortcut { sequence: "Q"; enabled: !win.isTextInputFocused; context: Qt.ApplicationShortcut; onActivated: win.close() }
+    Shortcut { sequence: "Space"; enabled: !win.isTextInputFocused; context: Qt.ApplicationShortcut; onActivated: backend.toggleConnection() }
     Shortcut { sequence: "Ctrl+R"; context: Qt.ApplicationShortcut; onActivated: backend.generateReport() }
 
     Connections {
@@ -1479,8 +1481,18 @@ ApplicationWindow {
 
                     // Rounded Input Bar & Purple Send Button
                     RowLayout {
+                        id: supportInputRow
                         Layout.fillWidth: true
                         spacing: 12
+
+                        function sendCurrentMessage() {
+                            const msg = chatInput.text.trim()
+                            if (msg !== "") {
+                                backend.sendSupportMessage(msg)
+                                chatInput.text = ""
+                                Qt.callLater(function() { chatList.positionViewAtEnd() })
+                            }
+                        }
 
                         TextField {
                             id: chatInput
@@ -1497,7 +1509,7 @@ ApplicationWindow {
                                 border.color: chatInput.activeFocus ? "#D0B5FF" : "#40334F"
                                 border.width: 1.5
                             }
-                            onAccepted: sendBtnArea.clicked(null)
+                            onAccepted: supportInputRow.sendCurrentMessage()
                         }
 
                         Rectangle {
@@ -1517,13 +1529,8 @@ ApplicationWindow {
                             MouseArea {
                                 id: sendBtnArea
                                 anchors.fill: parent
-                                onClicked: {
-                                    if (chatInput.text.trimmed() !== "") {
-                                        backend.sendSupportMessage(chatInput.text)
-                                        chatInput.text = ""
-                                        Qt.callLater(function() { chatList.positionViewAtEnd() })
-                                    }
-                                }
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: supportInputRow.sendCurrentMessage()
                             }
                         }
                     }

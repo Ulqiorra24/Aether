@@ -300,6 +300,15 @@ private slots:
         QVERIFY(directDomains.contains("domain:objects.githubusercontent.com"));
         QVERIFY(directDomains.contains("domain:release-assets.githubusercontent.com"));
     }
+    void testMainQmlUsesValidJsTrimNotTrimmed() {
+        QString qmlPath = QFINDTESTDATA("../src/Main.qml");
+        if (qmlPath.isEmpty()) qmlPath = QStringLiteral("../../src/Main.qml");
+        QFile qmlFile(qmlPath);
+        QVERIFY(qmlFile.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString src = QString::fromUtf8(qmlFile.readAll());
+        QVERIFY(!src.contains(".trimmed("));
+        QVERIFY(src.contains(".trim()"));
+    }
 };
 QTEST_MAIN(AetherTests)
 #include "aether_tests.moc"
