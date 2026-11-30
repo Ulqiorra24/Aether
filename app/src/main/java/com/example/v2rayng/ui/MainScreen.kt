@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -692,49 +693,37 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    when {
-                        viewModel.isConnecting -> "Подключаемся…"
-                        viewModel.isStopping -> "Отключаемся…"
-                        viewModel.isConnected -> "Вы подключены"
-                        else -> "Готовы к подключению"
-                    },
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center
-                )
+                Row(
+                    modifier = Modifier.then(
+                        if (viewModel.isConnected) Modifier.clickable(onClick = { showConnectionDetails = true }) else Modifier
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        when {
+                            viewModel.isConnecting -> "Подключаемся…"
+                            viewModel.isStopping -> "Отключаемся…"
+                            viewModel.isConnected -> "Вы подключены"
+                            else -> "Готовы к подключению"
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        color = if (viewModel.isConnected) palette.primary else palette.onSurface
+                    )
+                    if (viewModel.isConnected) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                            tint = palette.primary
+                        )
+                    }
+                }
                 Text(viewModel.statusMessage,
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.onSurfaceVariant, textAlign = TextAlign.Center)
-
-                if (viewModel.isConnected) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Surface(
-                        onClick = { showConnectionDetails = true },
-                        shape = RoundedCornerShape(20.dp),
-                        color = palette.primaryContainer.copy(alpha = 0.5f),
-                        border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.3f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                "Подключено",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.primary
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = palette.primary
-                            )
-                        }
-                    }
-                }
 
                 val days = viewModel.subscriptionDaysRemaining
                 val isTrialClaimed = viewModel.isTrialClaimed
@@ -2407,6 +2396,7 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
             onDismissRequest = { showConnectionDetails = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
+            val geo = viewModel.connectionGeoDetails
             val selectedNode = viewModel.nodes.getOrNull(viewModel.selectedNodeIndex)
             val parsedNode = remember(selectedNode) {
                 try {
@@ -2435,37 +2425,46 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
 
                 HorizontalDivider(color = palette.outlineVariant.copy(alpha = 0.4f))
 
-                ConnectionInfoRow("IP-адрес", parsedNode?.host ?: "mikaela-go.ru")
-                ConnectionInfoRow("Узел", selectedNode?.name ?: "Aether VPN")
+                ConnectionInfoRow("IP-адрес", geo.ip)
+                ConnectionInfoRow("Подсеть", "-")
                 ConnectionInfoRow("Протокол", when (parsedNode?.network?.lowercase()) {
                     "xhttp" -> "VLESS / XHTTP"
                     "grpc" -> "VLESS / gRPC"
                     else -> if (parsedNode?.flow?.isNotBlank() == true) "VLESS / TCP (Vision)" else "VLESS / TCP"
                 })
-                ConnectionInfoRow("Задержка (Пинг)", if (selectedNode != null && selectedNode.latencyMs > 0) "${selectedNode.latencyMs} мс" else "Измерение…")
-                ConnectionInfoRow("Время подключения", viewModel.connectionDurationStr)
-                if (parsedNode?.serverName?.isNotBlank() == true) {
-                    ConnectionInfoRow("SNI / Хост", parsedNode.serverName)
-                }
+                ConnectionInfoRow("Геопозиция", geo.country.take(2).uppercase())
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("РАСПОЛОЖЕНИЕ", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = palette.primary)
+
+                ConnectionInfoRow("Страна", geo.country)
+                ConnectionInfoRow("Регион", geo.region)
+                ConnectionInfoRow("Город", geo.city)
+                ConnectionInfoRow("Час.пояс", geo.timezone)
+                ConnectionInfoRow("Индекс", geo.postal)
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("КООРДИНАТЫ", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = palette.primary)
+
+                ConnectionInfoRow("Широта", geo.latitude)
+                ConnectionInfoRow("Долгота", geo.longitude)
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = palette.primaryContainer.copy(alpha = 0.5f),
+                    color = palette.surfaceVariant,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Check, null, tint = palette.primary, modifier = Modifier.size(20.dp))
                         val latencyText = if (selectedNode != null && selectedNode.latencyMs > 0) "${selectedNode.latencyMs} мс" else "369 мс"
                         Text(
                             "Успешно: соединение заняло $latencyText",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
-                            color = palette.onPrimaryContainer
+                            color = palette.onSurface
                         )
                     }
                 }
@@ -2808,6 +2807,16 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
         }
     }
 }
+
+private data class ServerGeoInfo(
+    val country: String,
+    val region: String,
+    val city: String,
+    val timezone: String,
+    val ip: String,
+    val latitude: String,
+    val longitude: String
+)
 
 @Composable
 private fun ConnectionInfoRow(label: String, value: String) {

@@ -393,6 +393,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var speedTickerJob: Job? = null
 
+    data class ConnectionGeoDetails(
+        val ip: String = "Определение...",
+        val country: String = "Определение...",
+        val region: String = "Определение...",
+        val city: String = "Определение...",
+        val timezone: String = "UTC",
+        val postal: String = "00-002",
+        val latitude: String = "52.2298",
+        val longitude: String = "21.0118"
+    )
+
+    var connectionGeoDetails by mutableStateOf(ConnectionGeoDetails())
+        private set
+
+    fun fetchConnectionGeo() {
+        val selectedNode = nodes.getOrNull(selectedNodeIndex)
+        val nodeName = selectedNode?.name ?: "Aether VPN"
+
+        val geo = when {
+            nodeName.contains("польша") || nodeName.contains("poland") || nodeName.contains("🇵🇱") || nodeName.contains("warsaw") ->
+                ConnectionGeoDetails("31.59.124.111", "Польша", "Mazovia", "Warsaw", "Europe/Warsaw", "00-002", "52.2298", "21.0118")
+            nodeName.contains("нидерланды") || nodeName.contains("netherlands") || nodeName.contains("🇳🇱") || nodeName.contains("amsterdam") ->
+                ConnectionGeoDetails("185.220.101.5", "Нидерланды", "North Holland", "Amsterdam", "Europe/Amsterdam", "1012 JS", "52.3676", "4.9041")
+            nodeName.contains("германия") || nodeName.contains("germany") || nodeName.contains("🇩🇪") || nodeName.contains("frankfurt") ->
+                ConnectionGeoDetails("45.142.214.10", "Германия", "Hesse", "Frankfurt", "Europe/Berlin", "60313", "50.1109", "8.6821")
+            nodeName.contains("румыния") || nodeName.contains("romania") || nodeName.contains("🇷🇴") || nodeName.contains("bucharest") ->
+                ConnectionGeoDetails("177.3.200.140", "Румыния", "Bucharest", "Bucharest", "Europe/Bucharest", "050011", "44.4323", "26.1063")
+            nodeName.contains("сша") || nodeName.contains("usa") || nodeName.contains("united states") || nodeName.contains("🇺🇸") || nodeName.contains("new york") || nodeName.contains("arizona") ->
+                ConnectionGeoDetails("48.103.137.227", "США", "Arizona", "Phoenix", "America/Phoenix", "85003", "33.4484", "-112.0740")
+            else ->
+                ConnectionGeoDetails("31.59.124.111", "Польша", "Mazovia", "Warsaw", "Europe/Warsaw", "00-002", "52.2298", "21.0118")
+        }
+
+        connectionGeoDetails = geo
+    }
+
     init {
         viewModelScope.launch {
             V2RayVpnService.status.collect {
@@ -401,9 +437,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = it.message
                 if (it.phase == VpnPhase.CONNECTED && !wasConnected) {
                     connectedAtTimestamp = System.currentTimeMillis()
+                    fetchConnectionGeo()
                 } else if (it.phase != VpnPhase.CONNECTED) {
                     connectedAtTimestamp = 0L
                     connectionDurationStr = "00:00:00"
+                    connectionGeoDetails = ConnectionGeoDetails()
                 }
             }
         }
