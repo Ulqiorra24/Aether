@@ -191,7 +191,7 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
         },
         bottomBar = {
             Surface(
-                modifier = Modifier.navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.navigationBarsPadding().padding(horizontal = 4.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(32.dp),
                 color = palette.surfaceVariant.copy(alpha = 0.95f),
                 border = BorderStroke(1.dp, palette.outlineVariant)
@@ -223,14 +223,14 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
                                         }
                                     }
                                 ) {
-                                    Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
                                 }
                             },
                             label = { 
                                 Text(
                                     title, 
                                     maxLines = 1, 
-                                    fontSize = 9.sp,
+                                    fontSize = 8.sp,
                                     softWrap = false
                                 ) 
                             }

@@ -277,7 +277,7 @@ class V2RayVpnService : VpnService() {
 
                         val builder = Builder()
                             .setSession("Aether")
-                            .setMtu(9000)
+                            .setMtu(1500)
                             .addAddress("10.0.0.2", 30)
                             .addAddress("fd00:1:fd00:1::2", 126)
                             .addRoute("0.0.0.0", 0)
