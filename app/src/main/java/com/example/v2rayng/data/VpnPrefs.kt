@@ -114,7 +114,7 @@ class VpnPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("bypass_lan", value).apply()
 
     var bypassRu: Boolean
-        get() = prefs.getBoolean("bypass_ru", true)
+        get() = prefs.getBoolean("bypass_ru", false)
         set(value) = prefs.edit().putBoolean("bypass_ru", value).apply()
 
     var killSwitchEnabled: Boolean

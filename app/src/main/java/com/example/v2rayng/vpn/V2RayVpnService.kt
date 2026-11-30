@@ -241,7 +241,7 @@ class V2RayVpnService : VpnService() {
         val allNodeUris = intent.getStringArrayListExtra("ALL_NODE_URIS") ?: arrayListOf()
         val allNodeNames = intent.getStringArrayListExtra("ALL_NODE_NAMES") ?: arrayListOf()
         val bypassLan = intent.getBooleanExtra("BYPASS_LAN", true)
-        val bypassRu = intent.getBooleanExtra("BYPASS_RU", true)
+        val bypassRu = intent.getBooleanExtra("BYPASS_RU", false)
         val perAppMode = intent.getStringExtra("PER_APP_MODE")?.ifEmpty { null } ?: VpnPrefs(this).perAppMode
         val perAppPackages = intent.getStringArrayListExtra("PER_APP_PACKAGES")?.toSet() ?: VpnPrefs(this).perAppPackages
 

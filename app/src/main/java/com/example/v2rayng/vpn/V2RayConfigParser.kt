@@ -93,7 +93,7 @@ object V2RayConfigParser {
     fun createConfig(
         node: ParsedNode,
         bypassLan: Boolean = true,
-        bypassRu: Boolean = true,
+        bypassRu: Boolean = false,
         hasGeoAssets: Boolean = true,
         logDir: String? = null
     ): String {
