@@ -397,12 +397,16 @@ object V2RayConfigParser {
         val accessLogPath = if (!logDir.isNullOrBlank()) File(logDir, "access.log").absolutePath else "none"
         val errorLogPath = if (!logDir.isNullOrBlank()) File(logDir, "error.log").absolutePath else "none"
 
+        val dnsObj = JSONObject()
+            .put("servers", JSONArray(listOf("1.1.1.1", "8.8.8.8", "94.140.14.14", "localhost")))
+
         return JSONObject()
             .put("log", JSONObject()
                 .put("loglevel", "info")
                 .put("access", accessLogPath)
                 .put("error", errorLogPath)
             )
+            .put("dns", dnsObj)
             .put("inbounds", JSONArray().put(tunInbound).put(socksInbound))
             .put("outbounds", JSONArray().put(proxy)
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")))

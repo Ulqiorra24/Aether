@@ -68,6 +68,8 @@ class V2RayConfigParserTest {
         assertTrue(tunIn.getJSONObject("sniffing").getBoolean("enabled"))
         assertEquals("IPIfNonMatch", config.getJSONObject("routing").getString("domainStrategy"))
         assertTrue(config.getJSONObject("log").has("access"))
+        assertTrue(config.has("dns"))
+        assertTrue(config.getJSONObject("dns").has("servers"))
     }
 
     @Test fun bypassRuWithoutGeoAssetsDoesNotIncludeGeositeOrGeoip() {
