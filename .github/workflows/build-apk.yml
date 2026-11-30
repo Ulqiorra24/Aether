@@ -82,7 +82,6 @@ jobs:
           gh release create "v$RELEASE_VERSION" app/build/outputs/apk/release/aether.apk \
             --target "${{ github.sha }}" \
             --title "Aether v$RELEASE_VERSION" \
-            --notes-from-tag \
             --notes "Релиз Aether v$RELEASE_VERSION" \
             --latest
         fi
