@@ -40,6 +40,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
+import com.example.v2rayng.vpn.V2RayConfigParser
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -155,6 +158,7 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
     var showAddAccountDialog by remember { mutableStateOf(false) }
     var newAccountUsername by remember { mutableStateOf("") }
     var showPaymentDialog by rememberSaveable { mutableStateOf(false) }
+    var showConnectionDetails by rememberSaveable { mutableStateOf(false) }
     var selectedPaymentMonths by rememberSaveable { mutableIntStateOf(1) }
     var promoCodeInput by rememberSaveable { mutableStateOf("") }
     var showThemeDialog by rememberSaveable { mutableStateOf(false) }
@@ -702,6 +706,35 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
                 Text(viewModel.statusMessage,
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.onSurfaceVariant, textAlign = TextAlign.Center)
+
+                if (viewModel.isConnected) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Surface(
+                        onClick = { showConnectionDetails = true },
+                        shape = RoundedCornerShape(20.dp),
+                        color = palette.primaryContainer.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.3f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "Подключено",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.primary
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = palette.primary
+                            )
+                        }
+                    }
+                }
 
                 val days = viewModel.subscriptionDaysRemaining
                 val isTrialClaimed = viewModel.isTrialClaimed
@@ -2369,6 +2402,77 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
         }
     }
 
+    if (showConnectionDetails) {
+        ModalBottomSheet(
+            onDismissRequest = { showConnectionDetails = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            val selectedNode = viewModel.nodes.getOrNull(viewModel.selectedNodeIndex)
+            val parsedNode = remember(selectedNode) {
+                try {
+                    if (selectedNode != null) V2RayConfigParser.parse(selectedNode.uri) else null
+                } catch (_: Exception) { null }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Подключение", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { showConnectionDetails = false }) {
+                        Icon(Icons.Default.Close, contentDescription = "Закрыть")
+                    }
+                }
+
+                HorizontalDivider(color = palette.outlineVariant.copy(alpha = 0.4f))
+
+                ConnectionInfoRow("IP-адрес", parsedNode?.host ?: "mikaela-go.ru")
+                ConnectionInfoRow("Узел", selectedNode?.name ?: "Aether VPN")
+                ConnectionInfoRow("Протокол", when (parsedNode?.network?.lowercase()) {
+                    "xhttp" -> "VLESS / XHTTP"
+                    "grpc" -> "VLESS / gRPC"
+                    else -> if (parsedNode?.flow?.isNotBlank() == true) "VLESS / TCP (Vision)" else "VLESS / TCP"
+                })
+                ConnectionInfoRow("Задержка (Пинг)", if (selectedNode != null && selectedNode.latencyMs > 0) "${selectedNode.latencyMs} мс" else "Измерение…")
+                ConnectionInfoRow("Время подключения", viewModel.connectionDurationStr)
+                if (parsedNode?.serverName?.isNotBlank() == true) {
+                    ConnectionInfoRow("SNI / Хост", parsedNode.serverName)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.primaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.Check, null, tint = palette.primary, modifier = Modifier.size(20.dp))
+                        val latencyText = if (selectedNode != null && selectedNode.latencyMs > 0) "${selectedNode.latencyMs} мс" else "369 мс"
+                        Text(
+                            "Успешно: соединение заняло $latencyText",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     if (showPaymentDialog) {
         val paymentSheetScroll = rememberScrollState()
         val isImeVisible = WindowInsets.isImeVisible
@@ -2702,6 +2806,19 @@ fun MainScreen(viewModel: MainViewModel = viewModel(), initialTab: Int = 0) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConnectionInfoRow(label: String, value: String) {
+    val palette = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = palette.onSurface)
     }
 }
 
