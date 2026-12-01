@@ -1,7 +1,7 @@
 use aether_core::{process::Process, traffic, vpn};
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::io::{self, Read};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,8 +9,84 @@ use crate::{data::NodeDetails, locale::tr, preferences::Preferences};
 
 const XRAY: &str = "/opt/aether/bin/xray";
 
+fn xray_path() -> PathBuf {
+    std::env::var_os("AETHER_XRAY_PATH").map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDIR").map(PathBuf::from).map(|appdir| appdir.join("usr/bin/xray")))
+        .unwrap_or_else(|| PathBuf::from(XRAY))
+}
+
+fn find_program(names: &[&str]) -> Option<PathBuf> {
+    for name in names {
+        let path = PathBuf::from(name);
+        if path.is_absolute() && path.is_file() { return Some(path); }
+    }
+    let path = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&path) {
+        for name in names {
+            let candidate = directory.join(name);
+            if candidate.is_file() { return Some(candidate); }
+        }
+    }
+    None
+}
+
+fn same_file_contents(left: &PathBuf, right: &PathBuf) -> io::Result<bool> {
+    let mut left = fs::File::open(left)?;
+    let mut right = fs::File::open(right)?;
+    let mut a = [0u8; 65536];
+    let mut b = [0u8; 65536];
+    loop {
+        let na = left.read(&mut a)?;
+        let nb = right.read(&mut b)?;
+        if na != nb || a[..na] != b[..nb] { return Ok(false); }
+        if na == 0 { return Ok(true); }
+    }
+}
+
+fn prepare_appimage_xray() -> Result<PathBuf, String> {
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from).ok_or("AppImage не передал путь APPDIR")?;
+    let source_dir = appdir.join("usr/bin");
+    let cache_home = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .ok_or("Не задан каталог пользовательского кэша")?;
+    let cache_dir = cache_home.join("aether-appimage").join(include_str!("../../VERSION").trim());
+    fs::create_dir_all(&cache_dir).map_err(|error| format!("Не удалось создать кэш Xray: {error}"))?;
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o700))
+        .map_err(|error| format!("Не удалось защитить кэш Xray: {error}"))?;
+
+    for name in ["xray", "geoip.dat", "geosite.dat"] {
+        let source = source_dir.join(name);
+        let target = cache_dir.join(name);
+        if !source.is_file() { return Err(format!("В AppImage отсутствует {name}")); }
+        let same = target.is_file() && same_file_contents(&source, &target).unwrap_or(false);
+        if !same { fs::copy(&source, &target).map_err(|error| format!("Не удалось подготовить {name}: {error}"))?; }
+    }
+    fs::set_permissions(cache_dir.join("xray"), fs::Permissions::from_mode(0o755))
+        .map_err(|error| format!("Не удалось подготовить Xray: {error}"))?;
+
+    let getcap = find_program(&["/usr/bin/getcap", "/usr/sbin/getcap", "getcap"]);
+    let has_capability = getcap.as_ref().is_some_and(|program| {
+        std::process::Command::new(program).arg("-n").arg(cache_dir.join("xray"))
+            .output().is_ok_and(|output| output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("cap_net_admin=eip"))
+    });
+    if !has_capability {
+        let pkexec = find_program(&["/usr/bin/pkexec", "/usr/local/bin/pkexec", "pkexec"])
+            .ok_or("Для portable-подключения нужен polkit (pkexec)")?;
+        let setcap = find_program(&["/usr/bin/setcap", "/usr/sbin/setcap", "setcap"])
+            .ok_or("Не найдена утилита setcap (пакет libcap/libcap2-bin)")?;
+        let status = std::process::Command::new(pkexec).arg(setcap)
+            .arg("cap_net_admin+eip").arg(cache_dir.join("xray"))
+            .status().map_err(|error| format!("Не удалось запросить права для Xray: {error}"))?;
+        if !status.success() {
+            return Err("Не удалось выдать Xray право CAP_NET_ADMIN. Проверьте авторизацию polkit и файловую систему кэша.".to_owned());
+        }
+    }
+    Ok(cache_dir.join("xray"))
+}
+
 pub fn core_version() -> Option<String> {
-    let output = std::process::Command::new(XRAY).arg("version").output().ok()?;
+    let output = std::process::Command::new(xray_path()).arg("version").output().ok()?;
     if !output.status.success() { return None; }
     let text = std::str::from_utf8(&output.stdout).ok()?;
     text.lines().next()?.strip_prefix("Xray ")?.split_whitespace().next().map(str::to_owned)
@@ -64,8 +140,13 @@ impl Connection {
         if let Some(tunnel) = vpn::active_tunnel() {
             return Err(format!("Сначала отключи VPN с интерфейсом {tunnel}"));
         }
-        if !std::path::Path::new(XRAY).is_file() {
-            return Err("Ядро Xray не найдено в /opt/aether/bin".to_owned());
+        let xray = if std::env::var_os("APPIMAGE").is_some() {
+            prepare_appimage_xray()?
+        } else {
+            xray_path()
+        };
+        if !xray.is_file() {
+            return Err(format!("Ядро Xray не найдено: {}", xray.display()));
         }
 
         let preferences = Preferences::load()?;
@@ -82,7 +163,7 @@ impl Connection {
         let generation = self.process.connection("begin", 0)["generation"].as_u64()
             .ok_or("Не удалось начать подключение")?;
         let path = config.path();
-        self.process.start_connection(generation, XRAY, path.to_str().ok_or("Некорректный путь конфигурации")?)?;
+        self.process.start_connection(generation, xray.to_str().ok_or("Некорректный путь к Xray")?, path.to_str().ok_or("Некорректный путь конфигурации")?)?;
         self.config = Some(config);
         Ok(())
     }

@@ -43,10 +43,10 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
     feedback.set_wrap(true);
     feedback.set_xalign(0.0);
     layout.append(&feedback);
-    let package_managed = Path::new("/usr/share/aether/package-managed").is_file();
+    let package_managed = Path::new("/usr/share/aether/package-managed").is_file() || std::env::var_os("APPIMAGE").is_some();
     if package_managed {
         feedback.set_text(&format!(
-            "Доступна версия {tag}. Скачайте DEB или RPM на странице релиза и обновите приложение через пакетный менеджер."
+            "Доступна версия {tag}. Скачайте обновлённое приложение со страницы релизов."
         ));
     }
     let notes = gtk::TextView::builder().editable(false).wrap_mode(gtk::WrapMode::WordChar)
