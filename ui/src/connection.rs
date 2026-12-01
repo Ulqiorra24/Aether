@@ -117,16 +117,126 @@ impl Drop for Config {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
+pub fn probe_interface() -> Option<String> {
+    use std::process::Command;
+
+    let physical = |device: &str| device != "aether-xray"
+        && !PathBuf::from("/sys/class/net").join(device).join("tun_flags").exists();
+    // A VPN can add its own default route with a better metric than the LAN route.
+    for family in ["-4", "-6"] {
+        let routes = Command::new("ip").args([family, "-j", "route", "show", "default"])
+            .output();
+        let Ok(routes) = routes else { break; };
+        let Ok(routes) = serde_json::from_slice::<Vec<serde_json::Value>>(&routes.stdout) else { continue; };
+        if let Some(device) = routes.iter()
+            .filter_map(|route| Some((route["dev"].as_str()?, route["metric"].as_u64().unwrap_or(0))))
+            .filter(|(device, _)| physical(device))
+            .min_by_key(|(_, metric)| *metric)
+            .map(|(device, _)| device)
+        {
+            return Some(device.to_owned());
+        }
+    }
+
+    let routes = fs::read_to_string("/proc/net/route").ok()?;
+    routes.lines().skip(1).filter_map(|line| {
+        let columns: Vec<_> = line.split_whitespace().collect();
+        let [device, destination, _, flags, _, _, metric, mask, ..] = columns.as_slice() else { return None; };
+        let up = u32::from_str_radix(flags, 16).ok()? & 1 != 0;
+        (up && *destination == "00000000" && *mask == "00000000" && physical(device))
+            .then(|| (metric.parse::<u64>().unwrap_or(u64::MAX), (*device).to_owned()))
+    }).min_by_key(|(metric, _)| *metric).map(|(_, device)| device)
+}
+
+pub fn https_latency(uri: &str, interface: Option<&str>) -> Option<u128> {
+    use serde_json::json;
+    use std::net::{TcpListener, TcpStream};
+    use std::process::Command;
+    use std::time::Duration;
+
+    if interface.is_none() && vpn::active_tunnel().is_some() {
+        return None;
+    }
+    let mut outbound = vpn::node_outbound(uri).ok()?;
+    if let Some(interface) = interface {
+        outbound["streamSettings"]["sockopt"]["interface"] = json!(interface);
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+    let address = listener.local_addr().ok()?;
+    let config = Config::write(&json!({
+        "log":{"loglevel":"error"},
+        "inbounds":[{"listen":"127.0.0.1","port":address.port(),"protocol":"socks"}],
+        "outbounds":[outbound],
+    })).ok()?;
+    let mut probe = Process::default();
+    drop(listener);
+    probe.start(xray_path().to_str()?, config.path().to_str()?).ok()?;
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_err() {
+        if Instant::now() >= deadline || probe.poll().ok()?["exited"].is_number() { return None; }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let response = Command::new("/usr/bin/curl").args([
+        "--disable", "--silent", "--noproxy", "", "--proto", "=https",
+        "--proxy", &format!("socks5h://{address}"), "--max-time", "8",
+        "--max-filesize", "4096", "--output", "/dev/null",
+        "--write-out", "%{http_code} %{time_starttransfer}",
+        "https://www.cloudflare.com/cdn-cgi/trace",
+    ]).output().ok()?;
+    measured_latency(std::str::from_utf8(&response.stdout).ok()?, response.status.success())
+}
+
+fn measured_latency(output: &str, successful: bool) -> Option<u128> {
+    let (status, seconds) = output.trim().split_once(' ')?;
+    let seconds: f64 = seconds.parse().ok()?;
+    if successful && status == "200" && seconds.is_finite() && seconds > 0.0 {
+        Some((seconds * 1000.0).round().max(1.0) as u128)
+    } else {
+        None
+    }
+}
+
 #[derive(Default)]
 pub struct Connection {
     process: Process,
     config: Option<Config>,
     connected_at: Option<Instant>,
+    active_uri: Option<String>,
+    active_name: Option<String>,
+    active_route: Option<String>,
     error: Option<String>,
 }
 
 impl Connection {
     pub fn owns_tunnel(&self) -> bool { self.process.running() }
+
+    pub fn active_uri(&self) -> Option<&str> {
+        self.active_uri.as_deref().filter(|_| self.owns_tunnel())
+    }
+
+    pub fn active_name(&self) -> Option<&str> { self.active_name.as_deref() }
+
+    pub fn active_route(&self) -> Option<&str> { self.active_route.as_deref() }
+
+    fn remember_profile(&mut self, node: &NodeDetails) {
+        self.active_name = Some(node.name.clone());
+        self.active_route = node.location.as_ref().map(|location| format!("{location} · {}", node.protocol));
+    }
+
+    pub fn switch(&mut self, node: &NodeDetails) -> Result<(), String> {
+        if self.active_uri() == Some(node.connection_uri()) {
+            self.remember_profile(node);
+            return Ok(());
+        }
+        let (xray, config) = Self::prepare(node)?;
+        self.stop();
+        if let Err(error) = self.launch(node, xray, config) {
+            self.fail(error.clone());
+            return Err(error);
+        }
+        Ok(())
+    }
 
     pub fn start(&mut self, node: &NodeDetails) {
         self.error = None;
@@ -140,6 +250,11 @@ impl Connection {
         if let Some(tunnel) = vpn::active_tunnel() {
             return Err(format!("Сначала отключи VPN с интерфейсом {tunnel}"));
         }
+        let (xray, config) = Self::prepare(node)?;
+        self.launch(node, xray, config)
+    }
+
+    fn prepare(node: &NodeDetails) -> Result<(PathBuf, Config), String> {
         let xray = if std::env::var_os("APPIMAGE").is_some() {
             prepare_appimage_xray()?
         } else {
@@ -157,6 +272,10 @@ impl Connection {
         });
         let prepared = vpn::prepare_connection(&node.uri, preferences.bypass_lan, preferences.bypass_ru, public_ipv6)?;
         let config = Config::write(&prepared["config"]).map_err(|error| error.to_string())?;
+        Ok((xray, config))
+    }
+
+    fn launch(&mut self, node: &NodeDetails, xray: PathBuf, config: Config) -> Result<(), String> {
         if let Some(tunnel) = vpn::active_tunnel() {
             return Err(format!("Сначала отключи VPN с интерфейсом {tunnel}"));
         }
@@ -165,6 +284,8 @@ impl Connection {
         let path = config.path();
         self.process.start_connection(generation, xray.to_str().ok_or("Некорректный путь к Xray")?, path.to_str().ok_or("Некорректный путь конфигурации")?)?;
         self.config = Some(config);
+        self.active_uri = Some(node.connection_uri().to_owned());
+        self.remember_profile(node);
         Ok(())
     }
 
@@ -173,6 +294,9 @@ impl Connection {
         self.error = self.process.stop().err();
         if was_running { crate::logs::write("TUN", "Xray остановлен"); }
         self.config = None;
+        self.active_uri = None;
+        self.active_name = None;
+        self.active_route = None;
         self.connected_at = None;
     }
 
@@ -235,6 +359,13 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_only_successful_https_latency() {
+        assert_eq!(measured_latency("200 0.748315", true), Some(748));
+        assert_eq!(measured_latency("000 0.000000", false), None);
+        assert_eq!(measured_latency("502 0.500000", true), None);
+    }
 
     #[test]
     fn stopping_preview_does_not_claim_an_external_tunnel() {

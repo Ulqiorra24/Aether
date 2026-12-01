@@ -36,7 +36,7 @@ fn label_with_uri(name: &str, details: &str, ping: u32, uri: &str) -> Value {
     item
 }
 
-fn country_group(name: &str) -> String {
+pub fn country_group(name: &str) -> String {
     static TRANSPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(
         r"(?i)\[(vless|vmess|trojan|ss|grpc|xhttp|reality|tcp|ws)\]|\((vless|vmess|trojan|ss|grpc|xhttp|reality|tcp|ws)\)|\b(vless|vmess|trojan|grpc|xhttp|reality)\b"
     ).unwrap());
@@ -71,15 +71,18 @@ pub fn preview(smart: bool) -> Value {
     json!({"items":rows})
 }
 
+pub fn profile_label(uri: &str) -> Option<String> {
+    uri.split_once('#').map(|(_, value)| percent_decode_str(value).decode_utf8_lossy().into_owned())
+}
+
 pub fn parse(content: &str, mut seed: u32) -> Value {
     static DAYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"⏳\s*(\d+)[dD]").unwrap());
     let mut raw = Vec::new();
     let mut smart = vec![auto_node()];
-    let mut groups: BTreeMap<String, (&str, u32, usize)> = BTreeMap::new();
+    let mut groups: BTreeMap<String, (Vec<&str>, u32)> = BTreeMap::new();
     let mut days = None;
     for uri in content.split(['\r', '\n']).filter(|line| vpn::valid_node(line)) {
-        let name = uri.split_once('#')
-            .map(|(_, value)| percent_decode_str(value).decode_utf8_lossy().into_owned())
+        let name = profile_label(uri)
             .unwrap_or_else(|| "Узел VPN".to_owned());
         if let Some(value) = DAYS.captures(&name).and_then(|m| m.get(1)?.as_str().parse::<i32>().ok()) {
             if value > 0 {
@@ -94,14 +97,16 @@ pub fn parse(content: &str, mut seed: u32) -> Value {
             smart.push(label_with_uri(&name, &format!("{ping} мс · 1 серв."), ping, uri));
             continue;
         }
-        let item = groups.entry(country_group(&name)).or_insert((uri, ping, 0));
+        let item = groups.entry(country_group(&name)).or_insert_with(|| (Vec::new(), ping));
         item.1 = item.1.min(ping);
-        item.2 += 1;
+        item.0.push(uri);
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_by(|(left, _), (right, _)| left.encode_utf16().cmp(right.encode_utf16()));
-    for (name, (uri, ping, count)) in groups {
-        smart.push(label_with_uri(&name, &format!("{ping} мс · {count} серв."), ping, uri));
+    for (name, (uris, ping)) in groups {
+        let mut row = label_with_uri(&name, &format!("{ping} мс · {} серв.", uris.len()), ping, uris[0]);
+        row["uris"] = json!(uris);
+        smart.push(row);
     }
     json!({"raw":raw,"smart":smart,"days":days})
 }
@@ -141,6 +146,8 @@ mod tests {
         let raw = items["raw"].as_array().unwrap();
         assert_eq!(raw.len(), 3);
         assert_eq!(select("Польша", smart, raw)["uri"], poland);
+        let group = smart.iter().find(|row| row["cleanTitle"] == "Польша").unwrap();
+        assert_eq!(group["uris"], json!([poland, format!("{url}#🇵🇱 gRPC")]));
         assert_eq!(select("Германия", smart, raw)["uri"], "");
     }
 

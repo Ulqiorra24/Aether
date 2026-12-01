@@ -279,6 +279,66 @@ pub fn prepare_connection(
     }))
 }
 
+const LOCAL_IPV4: &[&str] = &[
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4",
+    "255.255.255.255/32",
+];
+const LOCAL_IPV6: &[&str] = &["::/127", "fc00::/7", "fe80::/10", "ff00::/8"];
+
+fn tun_routes(bypass_lan: bool) -> Vec<String> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    if !bypass_lan {
+        return vec!["0.0.0.0/0".into(), "::/0".into()];
+    }
+
+    fn prefix_mask(length: u32) -> u128 {
+        u128::MAX.checked_shl(128 - length).unwrap_or(0)
+    }
+
+    // Xray accepts inclusion prefixes. Split only where a local range overlaps.
+    fn append_routes(
+        network: u128, length: u32, excluded: &[(u128, u32)], ipv4: bool,
+        routes: &mut Vec<String>,
+    ) {
+        let mut overlaps = false;
+        for &(local, local_length) in excluded {
+            let mask = prefix_mask(length.min(local_length));
+            if network & mask == local & mask {
+                if local_length <= length { return; }
+                overlaps = true;
+            }
+        }
+        if overlaps {
+            let next_bit = 1_u128 << (127 - length);
+            append_routes(network, length + 1, excluded, ipv4, routes);
+            append_routes(network | next_bit, length + 1, excluded, ipv4, routes);
+        } else {
+            let address = if ipv4 {
+                IpAddr::V4(Ipv4Addr::from((network >> 96) as u32))
+            } else {
+                IpAddr::V6(Ipv6Addr::from(network))
+            };
+            routes.push(format!("{address}/{length}"));
+        }
+    }
+
+    let mut routes = Vec::new();
+    for (ipv4, ranges) in [(true, LOCAL_IPV4), (false, LOCAL_IPV6)] {
+        let excluded: Vec<_> = ranges.iter().map(|range| {
+            let (ip, length) = range.split_once('/').unwrap();
+            let address = match ip.parse::<IpAddr>().unwrap() {
+                IpAddr::V4(ip) => u128::from(u32::from(ip)) << 96,
+                IpAddr::V6(ip) => u128::from(ip),
+            };
+            (address, length.parse().unwrap())
+        }).collect();
+        append_routes(0, 0, &excluded, ipv4, &mut routes);
+    }
+    routes
+}
+
 pub fn xray_config(
     uri: &str,
     bypass_lan: bool,
@@ -306,9 +366,10 @@ pub fn xray_config(
         ]}),
     ];
     if bypass_lan {
-        rules.push(json!({"type":"field","outboundTag":"direct","ip":[
-            "geoip:private","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8",
-        ]}));
+        let mut local = vec!["geoip:private"];
+        local.extend_from_slice(LOCAL_IPV4);
+        local.extend_from_slice(LOCAL_IPV6);
+        rules.insert(0, json!({"type":"field","outboundTag":"direct","ip":local}));
     }
     rules.push(json!({"type":"field","outboundTag":"direct","domain":[
         "domain:mikaela-go.ru","domain:app.mikaela-go.ru","domain:github.com",
@@ -337,7 +398,7 @@ pub fn xray_config(
         "inbounds":[
             {"tag":"tun-in","protocol":"tun","settings":{
                 "name":"aether-xray","mtu":1500,"gateway":["172.28.0.1/30","fdfe:dcba:9888::1/126"],
-                "autoOutboundsInterface":"auto","autoSystemRoutingTable":["0.0.0.0/0","::/0"],
+                "autoOutboundsInterface":"auto","autoSystemRoutingTable":tun_routes(bypass_lan),
             },"sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":public_ipv6}},
             {"tag":"socks-in","protocol":"socks","listen":"127.0.0.1","port":20808,"settings":{"udp":true}},
             {"tag":"http-in","protocol":"http","listen":"127.0.0.1","port":20809},
@@ -395,13 +456,43 @@ mod tests {
     }
 
     #[test]
+    fn excludes_local_addresses_from_system_tun_routes() {
+        use std::net::IpAddr;
+
+        let routes = tun_routes(true);
+        let covered = |address: &str| {
+            let address: IpAddr = address.parse().unwrap();
+            routes.iter().any(|route| {
+                let (network, length) = route.split_once('/').unwrap();
+                let length: u32 = length.parse().unwrap();
+                match (address, network.parse::<IpAddr>().unwrap()) {
+                    (IpAddr::V4(ip), IpAddr::V4(network)) =>
+                        u32::from(ip) >> (32 - length) == u32::from(network) >> (32 - length),
+                    (IpAddr::V6(ip), IpAddr::V6(network)) =>
+                        u128::from(ip) >> (128 - length) == u128::from(network) >> (128 - length),
+                    _ => false,
+                }
+            })
+        };
+        for local in ["10.0.0.1", "100.127.255.255", "127.0.0.1", "169.254.1.1",
+                      "172.16.0.1", "192.168.0.1", "224.0.0.251", "255.255.255.255",
+                      "::1", "fd00::1", "fe80::1", "ff02::fb"] {
+            assert!(!covered(local), "{local} must stay outside the TUN");
+        }
+        for public in ["1.1.1.1", "100.128.0.0", "172.32.0.0", "8.8.8.8", "2606:4700::1111"] {
+            assert!(covered(public), "{public} must still go through the TUN");
+        }
+        assert_eq!(tun_routes(false), ["0.0.0.0/0", "::/0"]);
+    }
+
+    #[test]
     fn builds_tun_with_conservative_ipv4_strategy_and_ordered_routes() {
         let config = xray_config(NODE, true, true, false).unwrap();
         assert_eq!(config["inbounds"][0]["settings"]["name"], "aether-xray");
         assert_eq!(config["inbounds"][0]["sniffing"]["routeOnly"], false);
         assert_eq!(config["outbounds"][1]["streamSettings"]["sockopt"]["domainStrategy"], "ForceIPv4");
-        assert_eq!(config["routing"]["rules"][0]["outboundTag"], "block");
-        assert_eq!(config["routing"]["rules"][3]["ip"][0], "geoip:private");
+        assert_eq!(config["routing"]["rules"][0]["ip"][0], "geoip:private");
+        assert_eq!(config["routing"]["rules"][1]["outboundTag"], "block");
         assert_eq!(config["routing"]["rules"][6]["ip"][0], "geoip:ru");
         let config = xray_config(NODE, false, false, true).unwrap();
         assert_eq!(config["routing"]["rules"].as_array().unwrap().len(), 4);

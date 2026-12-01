@@ -99,6 +99,48 @@ pub struct NodeDetails {
     pub uri: String,
     pub protocol: String,
     pub host: Option<String>,
+    pub candidates: Vec<String>,
+    pub automatic: bool,
+    pub location: Option<String>,
+}
+
+impl NodeDetails {
+    pub fn connection_uri(&self) -> &str {
+        // Subscription labels can change without changing the proxy configuration.
+        profile_identity(&self.uri)
+    }
+
+    pub fn contains_profile(&self, uri: &str) -> bool {
+        self.candidates.iter().any(|candidate| profile_identity(candidate) == uri)
+    }
+
+    pub fn set_profile(&mut self, uri: &str) -> Option<()> {
+        let outbound = vpn::node_outbound(uri).ok()?;
+        let (address, port, protocol, host) = vpn::node_endpoint(&outbound)?;
+        self.uri = uri.to_owned();
+        self.endpoint = if address.contains(':') && !address.starts_with('[') {
+            format!("[{address}]:{port}")
+        } else {
+            format!("{address}:{port}")
+        };
+        self.protocol = protocol;
+        self.host = host;
+        self.location = subscription::profile_label(uri)
+            .filter(|label| !label.contains("Автовыбор"))
+            .map(|label| subscription::country_group(&label));
+        Some(())
+    }
+}
+
+pub fn active_index(items: &[NodeDetails], name: &str, uri: &str, grouped: bool) -> Option<usize> {
+    let by_name = || items.iter().position(|node| node.name == name);
+    let concrete = || items.iter().position(|node| !node.automatic && node.contains_profile(uri));
+    if grouped { by_name().or_else(concrete) }
+    else { concrete().or_else(by_name) }
+}
+
+pub fn profile_identity(uri: &str) -> &str {
+    uri.split_once('#').map_or(uri, |(profile, _)| profile)
 }
 
 pub fn subscription_days(response: &Value) -> Option<i64> {
@@ -123,24 +165,35 @@ pub fn nodes(response: &Value, grouped: bool) -> Result<Vec<NodeDetails>, String
     let data = subscription::parse(&text, 0);
     let smart = data["smart"].as_array().map(Vec::as_slice).unwrap_or_default();
     let raw = data["raw"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let automatic_candidates: Vec<_> = raw.iter()
+        .filter(|row| row["flagIcon"] != "⚡")
+        .filter_map(|row| row["uri"].as_str().map(str::to_owned))
+        .collect();
     let rows = if grouped { smart } else { raw };
     let nodes: Vec<_> = rows.iter().filter_map(|row| {
         let name = row["name"].as_str()?;
         let selected = subscription::select(name, smart, raw);
         let uri = if grouped { selected["uri"].as_str()? } else { row["uri"].as_str()? };
-        let outbound = vpn::node_outbound(uri).ok()?;
-        let (address, port, protocol, host) = vpn::node_endpoint(&outbound)?;
-        Some(NodeDetails {
+        let automatic = row["flagIcon"] == "⚡" && !automatic_candidates.is_empty();
+        let candidates = if automatic {
+            automatic_candidates.clone()
+        } else {
+            row["uris"].as_array().map(|uris| {
+                uris.iter().filter_map(Value::as_str).map(str::to_owned).collect()
+            }).unwrap_or_else(|| vec![uri.to_owned()])
+        };
+        let mut node = NodeDetails {
             name: name.to_owned(),
-            uri: uri.to_owned(),
-            endpoint: if address.contains(':') && !address.starts_with('[') {
-                format!("[{address}]:{port}")
-            } else {
-                format!("{address}:{port}")
-            },
-            protocol,
-            host,
-        })
+            uri: String::new(),
+            endpoint: String::new(),
+            protocol: String::new(),
+            host: None,
+            candidates,
+            automatic,
+            location: None,
+        };
+        node.set_profile(uri)?;
+        Some(node)
     }).collect();
     if nodes.is_empty() {
         return Err("В подписке нет поддерживаемых узлов VLESS / VMess / Trojan / Shadowsocks".into());
@@ -182,4 +235,25 @@ mod tests {
         assert_eq!(rows[0].protocol, "VLESS / XHTTP");
         assert_eq!(rows[0].host.as_deref(), Some("transport.example"));
     }
+}
+
+
+#[cfg(test)]
+#[test]
+fn active_automatic_profile_retains_smart_row_and_selects_raw_transport() {
+    let source = "vless://11111111-2222-4333-8444-555555555555@example.org:443";
+    let xhttp = format!("{source}?type=xhttp");
+    let body = format!("{source}#Автовыбор-test2\n{source}#🇫🇮 vless\n{xhttp}#🇫🇮 xhttp");
+    let response = json!({"status":200,"bodyBase64":STANDARD.encode(body)});
+    let mut smart = nodes(&response, true).unwrap();
+    let raw = nodes(&response, false).unwrap();
+    let name = "Автовыбор-test2";
+    let index = active_index(&smart, name, &xhttp, true).unwrap();
+    assert_eq!(smart[index].name, name);
+    let candidate = smart[index].candidates.iter().find(|uri| profile_identity(uri) == xhttp).unwrap().clone();
+    smart[index].set_profile(&candidate).unwrap();
+    assert_eq!(smart[index].location.as_deref(), Some("🇫🇮 Финляндия"));
+    assert_eq!(smart[index].protocol, "VLESS / XHTTP");
+    let concrete = active_index(&raw, name, &xhttp, false).unwrap();
+    assert_eq!(raw[concrete].name, "🇫🇮 xhttp");
 }

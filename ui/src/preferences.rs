@@ -54,11 +54,11 @@ pub fn page(update_status: &gtk::Label, on_saved: impl Fn() + 'static) -> gtk::B
         }
     };
 
-    let lan = option(&layout, "Локальная сеть напрямую", preferences.bypass_lan);
+    let lan = option(&layout, "Локальная сеть без VPN", preferences.bypass_lan);
     let ru = option(&layout, "Российские ресурсы напрямую", preferences.bypass_ru);
     let auto = option(&layout, "Подключаться при запуске", preferences.auto_connect);
     let grouped = option(&layout, "Группировать серверы по странам", preferences.grouped_nodes);
-    let routes = gtk::Label::new(Some("Маршруты применятся при следующем подключении."));
+    let routes = gtk::Label::new(Some(tr("Маршруты применятся при следующем подключении.")));
     routes.add_css_class("muted");
     routes.set_xalign(0.0);
     routes.set_wrap(true);

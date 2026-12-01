@@ -186,16 +186,24 @@ fn clear_server_rows(list: &gtk::ListBox) {
     while let Some(row) = list.row_at_index(0) { list.remove(&row); }
 }
 
-fn server_row(node: &data::NodeDetails) -> gtk::Box {
+fn server_row(node: &data::NodeDetails) -> (gtk::Box, gtk::Label, gtk::Label) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("server-row");
     let info = gtk::Box::new(gtk::Orientation::Vertical, 3);
     info.set_hexpand(true);
     info.append(&left_label(&node.name, "heading"));
-    info.append(&left_label(&node.protocol, "muted"));
+    let protocol = left_label(&node.protocol, "muted");
+    info.append(&protocol);
     row.append(&info);
-    row.append(&label("◯", "server-radio"));
-    row
+    let latency = label("—", "muted");
+    latency.set_width_chars(8);
+    latency.set_xalign(1.0);
+    row.append(&latency);
+    let indicator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    indicator.add_css_class("server-radio");
+    indicator.set_valign(gtk::Align::Center);
+    row.append(&indicator);
+    (row, latency, protocol)
 }
 
 fn page_box() -> gtk::Box {
@@ -462,6 +470,10 @@ fn build(app: &gtk::Application) {
         });
     }
     actions.append(&refresh);
+    let ping = gtk::Button::with_label(tr("Проверить пинг"));
+    ping.add_css_class("control");
+    ping.set_sensitive(false);
+    actions.append(&ping);
     server_page.append(&actions);
     let feedback = label("", "muted");
     feedback.set_xalign(0.0);
@@ -474,6 +486,9 @@ fn build(app: &gtk::Application) {
     network_labels.append(&left_label(tr("Скорость сети"), "muted"));
     let chosen = left_label(tr("Автовыбор (Быстрейший)"), "heading");
     network_labels.append(&chosen);
+    let active_route = left_label("", "muted");
+    active_route.set_visible(false);
+    network_labels.append(&active_route);
     network.append(&network_labels);
     let jump = gtk::Button::with_label(tr("Серверы ›"));
     jump.add_css_class("control");
@@ -500,6 +515,53 @@ fn build(app: &gtk::Application) {
     body.append(&card);
 
     let nodes = Rc::new(RefCell::new(Vec::<data::NodeDetails>::new()));
+    let latency_labels = Rc::new(RefCell::new(Vec::<(gtk::Label, gtk::Label)>::new()));
+    let connection = Rc::new(RefCell::new(connection::Connection::default()));
+    let pending_connect = Rc::new(Cell::new(false));
+    ping.connect_clicked({
+        let connection = connection.clone();
+        let pending_connect = pending_connect.clone();
+        let select = select.clone();
+        let nodes = nodes.clone();
+        let labels = latency_labels.clone();
+        move |button| {
+            let targets = {
+                let active = connection.borrow();
+                nodes.borrow().iter().zip(labels.borrow().iter())
+                    .map(|(node, (latency, _))| {
+                        let running = active.active_uri().filter(|_| {
+                            node.automatic && active.active_name() == Some(node.name.as_str())
+                        });
+                        let candidates = running.and_then(|uri| {
+                            node.candidates.iter().find(|candidate| data::profile_identity(candidate) == uri)
+                        }).map_or_else(|| node.candidates.clone(), |uri| vec![uri.clone()]);
+                        (candidates, node.automatic, latency.clone())
+                    }).collect()
+            };
+            let (profiles, labels) = (nodes.clone(), labels.clone());
+            let (nodes, connection, pending, select) =
+                (nodes.clone(), connection.clone(), pending_connect.clone(), select.clone());
+            net::measure_latency(button, targets, move |index, uri| {
+                let mut nodes = profiles.borrow_mut();
+                let node = &mut nodes[index];
+                if node.set_profile(uri).is_some() {
+                    labels.borrow()[index].1.set_text(&node.protocol);
+                }
+            }, move || {
+                if !pending.replace(false) { return; }
+                if let Some(node) = nodes.borrow().get(selected_index(&select)) {
+                    let mut connection = connection.borrow_mut();
+                    if connection.owns_tunnel() {
+                        if let Err(error) = connection.switch(node) {
+                            crate::logs::write("TUN", &error);
+                        }
+                    } else {
+                        connection.start(node);
+                    }
+                }
+            });
+        }
+    });
     let updating_selection = Rc::new(Cell::new(false));
     let auto_connect = Rc::new(Cell::new(std::env::var_os("AETHER_PREVIEW_SMOKE").is_none()));
     select.connect_row_selected({
@@ -507,9 +569,29 @@ fn build(app: &gtk::Application) {
         let nodes = nodes.clone();
         let feedback = feedback.clone();
         let chosen = chosen.clone();
+        let connection = connection.clone();
+        let pending_connect = pending_connect.clone();
+        let ping = ping.clone();
         move |select, _| {
             if updating.get() { return; }
             if let Some(node) = nodes.borrow().get(selected_index(select)) {
+                let mut connection = connection.borrow_mut();
+                feedback.set_text("");
+                if connection.owns_tunnel() && node.automatic && !ping.is_sensitive() {
+                    pending_connect.set(true);
+                } else if connection.owns_tunnel() {
+                    pending_connect.set(false);
+                    if let Err(error) = connection.switch(node) {
+                        feedback.set_text(&error);
+                        if let Some(uri) = connection.active_uri() {
+                            let index = nodes.borrow().iter().position(|node| node.contains_profile(uri));
+                            updating.set(true);
+                            select.select_row(index.and_then(|index| select.row_at_index(index as i32)).as_ref());
+                            updating.set(false);
+                            return;
+                        }
+                    }
+                }
                 chosen.set_text(&format!("{}: {}", tr("Сервер"), node.name));
                 if let Err(error) = data::save_settings(serde_json::json!({"selectedServer": node.name})) {
                     feedback.set_text(&error);
@@ -517,26 +599,56 @@ fn build(app: &gtk::Application) {
             }
         }
     });
-    let connection = Rc::new(RefCell::new(connection::Connection::default()));
+    select.connect_row_activated({
+        let nodes = nodes.clone();
+        let connection = connection.clone();
+        let feedback = feedback.clone();
+        let pending_connect = pending_connect.clone();
+        let ping = ping.clone();
+        move |_, row| {
+            let Some(index) = usize::try_from(row.index()).ok() else { return; };
+            let nodes = nodes.borrow();
+            let Some(node) = nodes.get(index) else { return; };
+            let mut connection = connection.borrow_mut();
+            if connection.owns_tunnel() && connection.active_uri() != Some(node.connection_uri()) {
+                if node.automatic && !ping.is_sensitive() {
+                    pending_connect.set(true);
+                    return;
+                }
+                if let Err(error) = connection.switch(node) {
+                    feedback.set_text(&error);
+                }
+            }
+        }
+    });
     let toggle = gio::SimpleAction::new("toggle", None);
     toggle.set_enabled(false);
     toggle.connect_activate({
         let connection = connection.clone();
         let select = select.clone();
         let nodes = nodes.clone();
+        let ping = ping.clone();
+        let pending_connect = pending_connect.clone();
         move |_, _| {
+            if pending_connect.replace(false) { return; }
             let mut connection = connection.borrow_mut();
             if connection.owns_tunnel() {
                 connection.stop();
             } else if let Some(node) = nodes.borrow().get(selected_index(&select)) {
-                connection.start(node);
+                if node.automatic && !ping.is_sensitive() {
+                    pending_connect.set(true);
+                } else {
+                    connection.start(node);
+                }
             }
         }
     });
     window.add_action(&toggle);
     window.connect_close_request({
         let connection = connection.clone();
+        let pending_connect = pending_connect.clone();
         move |_| {
+            pending_connect.set(false);
             connection.borrow_mut().stop();
             glib::Propagation::Proceed
         }
@@ -550,6 +662,7 @@ fn build(app: &gtk::Application) {
         let select = select.clone();
         let nodes = nodes.clone();
         let refresh = refresh.downgrade();
+        let chosen = chosen.clone();
         let mut sampled_at = std::time::Instant::now();
         let mut rates = (false, String::from("0 Б/с"), String::from("0 Б/с"));
         move || {
@@ -572,6 +685,11 @@ fn build(app: &gtk::Application) {
             down.set_text(&rates.1);
             up.set_text(&rates.2);
             let owned = connection.owns_tunnel();
+            if let Some(name) = connection.active_name() {
+                chosen.set_text(&format!("{}: {name}", tr("Сервер")));
+            }
+            active_route.set_visible(connection.active_route().is_some());
+            active_route.set_text(connection.active_route().unwrap_or_default());
             tray_enabled.set(owned);
             toggle.set_enabled(owned || !nodes.borrow().is_empty());
             connect.set_tooltip_text(Some(tr(if owned { "Отключить" } else { "Подключить" })));
@@ -585,9 +703,7 @@ fn build(app: &gtk::Application) {
             sidebar_hint.set_text(tr(hint));
             if connected { status_dot.add_css_class("online"); } else { status_dot.remove_css_class("online"); }
             if owned && !connected { status_dot.add_css_class("pending"); } else { status_dot.remove_css_class("pending"); }
-            select.set_sensitive(!owned && !nodes.borrow().is_empty());
-            grouped.set_sensitive(!owned);
-            all.set_sensitive(!owned);
+            select.set_sensitive(!nodes.borrow().is_empty());
             glib::ControlFlow::Continue
         }
     });
@@ -635,13 +751,19 @@ fn build(app: &gtk::Application) {
         let nodes = nodes.clone();
         let select = select.clone();
         let details = details.clone();
+        let ping = ping.clone();
+        let latency_labels = latency_labels.clone();
+        let pending_connect = pending_connect.clone();
         move || {
             if let Some(pages) = pages.upgrade() {
                 pages.set_visible_child_name("home");
                 replace_feed_pages(&pages, &feed_refreshes);
             }
             connection.borrow_mut().stop();
+            pending_connect.set(false);
             nodes.borrow_mut().clear();
+            latency_labels.borrow_mut().clear();
+            ping.set_sensitive(false);
             clear_server_rows(&select);
             details.set_enabled(false);
             if let Some(refresh) = refresh.upgrade() { refresh.emit_clicked(); }
@@ -688,11 +810,10 @@ fn build(app: &gtk::Application) {
         let connection = connection.clone();
         let updating_selection = updating_selection.clone();
         let auto_connect = auto_connect.clone();
+        let ping = ping.clone();
+        let pending_connect = pending_connect.clone();
+        let latency_labels = latency_labels.clone();
         move |button| {
-            if connection.borrow().owns_tunnel() {
-                feedback.set_text(tr("Отключи VPN, чтобы обновить список узлов"));
-                return;
-            }
             let session = match data::Session::load() {
                 Ok(session) => session,
                 Err(error) => { feedback.set_text(&error); return; }
@@ -711,13 +832,15 @@ fn build(app: &gtk::Application) {
             let updating_selection = updating_selection.clone();
             let chosen = chosen.clone();
             let toasts = toasts.clone();
-            let old_selection = nodes.borrow().get(selected_index(&select)).map(|node| node.name.clone());
+            let ping = ping.clone();
+            let pending_connect = pending_connect.clone();
+            let latency_labels = latency_labels.clone();
             glib::timeout_add_local(Duration::from_millis(40), move || {
                 let Some(button) = button.upgrade() else { return glib::ControlFlow::Break; };
                 let result = match request.poll() {
                     Ok(None) => return glib::ControlFlow::Continue,
                     Ok(Some(response)) => preferences::Preferences::load().and_then(|prefs| {
-                        data::nodes(&response, prefs.grouped_nodes).map(|nodes| (nodes, prefs.auto_connect, data::subscription_days(&response)))
+                        data::nodes(&response, prefs.grouped_nodes).map(|nodes| (nodes, prefs.grouped_nodes, prefs.auto_connect, data::subscription_days(&response)))
                     }),
                     Err(error) => Err(error),
                 };
@@ -728,19 +851,44 @@ fn build(app: &gtk::Application) {
                     return glib::ControlFlow::Break;
                 }
                 match result {
-                    Ok((items, should_connect, days)) if !connection.borrow().owns_tunnel() => {
-                        let selected = old_selection.as_ref().unwrap_or(&session.selected);
-                        let index = items.iter().position(|node| &node.name == selected).unwrap_or(0);
+                    Ok((mut items, grouped, should_connect, days)) => {
+                        let index = {
+                            let connection = connection.borrow();
+                            let current = nodes.borrow();
+                            if let Some(uri) = connection.active_uri() {
+                                data::active_index(&items, connection.active_name().unwrap_or_default(), uri, grouped)
+                            } else {
+                                let previous = current.get(selected_index(&select));
+                                let name = previous.map_or(session.selected.as_str(), |node| node.name.as_str());
+                                previous.and_then(|previous| items.iter().position(|node| node.connection_uri() == previous.connection_uri()))
+                                    .or_else(|| items.iter().position(|node| node.name == name))
+                                    .or(Some(0))
+                            }
+                        };
+                        if let (Some(index), Some(uri)) = (index, connection.borrow().active_uri()) {
+                            let node = &mut items[index];
+                            if let Some(profile) = node.candidates.iter()
+                                .find(|candidate| data::profile_identity(candidate) == uri).cloned()
+                            {
+                                node.set_profile(&profile);
+                            }
+                        }
                         updating_selection.set(true);
                         clear_server_rows(&select);
-                        for node in &items { select.append(&server_row(node)); }
-                        select.select_row(select.row_at_index(index as i32).as_ref());
+                        *latency_labels.borrow_mut() = items.iter().map(|node| {
+                            let (row, latency, protocol) = server_row(node);
+                            select.append(&row);
+                            (latency, protocol)
+                        }).collect();
+                        select.select_row(index.and_then(|index| select.row_at_index(index as i32)).as_ref());
                         select.set_sensitive(true);
                         details.set_enabled(true);
                         if std::env::var_os("AETHER_PREVIEW_SMOKE").is_none() {
                             logs::write("SUB", &format!("Подписка обновлена, записей: {}", items.len()));
                         }
-                        chosen.set_text(&format!("{}: {}", tr("Сервер"), items[index].name));
+                        if let Some(index) = index {
+                            chosen.set_text(&format!("{}: {}", tr("Сервер"), items[index].name));
+                        }
                         *nodes.borrow_mut() = items;
                         updating_selection.set(false);
                         if let Some(days) = days {
@@ -750,11 +898,19 @@ fn build(app: &gtk::Application) {
                         }
                         feedback.set_text("");
                         toasts.push(tr("Список серверов обновился"), 5);
+                        ping.set_sensitive(true);
+                        ping.emit_clicked();
                         if launch_on_start && should_connect && aether_core::vpn::active_tunnel().is_none() {
-                            connection.borrow_mut().start(&nodes.borrow()[index]);
+                            if let Some(index) = index {
+                                let nodes = nodes.borrow();
+                                if nodes[index].automatic {
+                                    pending_connect.set(true);
+                                } else {
+                                    connection.borrow_mut().start(&nodes[index]);
+                                }
+                            }
                         }
                     }
-                    Ok(_) => feedback.set_text(""),
                     Err(error) => feedback.set_text(&error),
                 }
                 button.set_sensitive(true);
@@ -792,7 +948,7 @@ fn build(app: &gtk::Application) {
             let app = app.clone();
             let started = std::time::Instant::now();
             glib::timeout_add_local(Duration::from_millis(100), move || {
-                if select.is_sensitive() && !nodes.borrow().is_empty() {
+                if select.is_sensitive() && !nodes.borrow().is_empty() && (guard || ping.is_sensitive()) {
                     if guard {
                         assert!(aether_core::vpn::active_tunnel().is_some(), "Для проверки нужен активный внешний TUN");
                         let mut connection = connection.borrow_mut();
@@ -801,12 +957,13 @@ fn build(app: &gtk::Application) {
                         assert!(connection.status(true).1.contains("Сначала отключи VPN"));
                         println!("GTK4: второй TUN не запущен, текущий VPN не затронут");
                     } else {
-                        println!("GTK4: групп серверов — {}", nodes.borrow().len());
+                        let results: Vec<_> = latency_labels.borrow().iter().map(|(latency, protocol)| (protocol.text(), latency.text())).collect();
+                        println!("GTK4: замеры HTTPS — {results:?}");
                     }
                     app.quit();
                     return glib::ControlFlow::Break;
                 }
-                if started.elapsed() > Duration::from_secs(18) {
+                if started.elapsed() > Duration::from_secs(60) {
                     eprintln!("Список узлов не появился");
                     std::process::exit(1);
                 }

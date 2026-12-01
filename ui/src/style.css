@@ -98,8 +98,16 @@
 }
 .aether .server-list row:selected { background: transparent; color: #f5efff; }
 .aether .server-list row:selected .server-row { background: #382252; border-color: #b38ce4; }
-.aether .server-radio { color: #d1b5ff; font-size: 19px; }
-.aether .server-list row:selected .server-radio { color: #ffffff; }
+.aether .server-radio {
+    min-width: 22px;
+    min-height: 22px;
+    border: 2px solid #d1b5ff;
+    border-radius: 999px;
+}
+.aether .server-list row:selected .server-radio {
+    background-color: #38d681;
+    border-color: #38d681;
+}
 .aether button.control:checked { background: #48286f; border-color: #d1b5ff; }
 .aether .bubble-in, .aether .bubble-out { border-radius: 17px; padding: 10px 14px; }
 .aether .bubble-in { background: #2b2239; }
