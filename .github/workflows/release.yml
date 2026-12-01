@@ -3,6 +3,7 @@ name: Build and Release Aether Arch
 on:
   push:
     branches: [ "main" ]
+    tags: [ "v*" ]
   workflow_dispatch:
 
 permissions:
@@ -36,7 +37,7 @@ jobs:
         set -euo pipefail
         mkdir -p dist
         docker run --rm -v "$PWD:/src" -w /src archlinux:latest bash -exc '
-          pacman -Syu --noconfirm --needed base-devel qt6-base qt6-declarative qt6-svg qt6-wayland libcap
+          pacman -Syu --noconfirm --needed base-devel gtk4 libcap curl rust cargo pkgconf
           useradd -m builder
           rm -rf /tmp/aether-work
           cp -a /src /tmp/aether-work
@@ -59,6 +60,7 @@ jobs:
         path: dist/aether-arch-x86_64.tar.gz
 
     - name: Publish GitHub Release
+      if: startsWith(github.ref, 'refs/tags/v')
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
@@ -76,6 +78,7 @@ jobs:
         fi
 
     - name: Notify website of release update
+      if: startsWith(github.ref, 'refs/tags/v')
       run: |
         echo "Notifying website https://app.mikaela-go.ru/api/sync-release?target=arch..."
         curl -fsS --max-time 30 "https://app.mikaela-go.ru/api/sync-release?target=arch" || true

@@ -1,100 +1,142 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 core="$root/vendor/xray"
 desktop="$root/desktop"
 
 if [[ $(uname -m) != x86_64 ]]; then
-    echo "The bundled Xray core requires x86_64 Arch Linux." >&2
+    echo "Встроенное ядро Xray требует Arch Linux x86_64." >&2
     exit 1
 fi
 
-if [[ ${1:-} != --install ]]; then
-    if [[ $EUID == 0 || $# != 0 ]]; then
-        echo "Run bash install.sh as your regular user. It requests sudo after building." >&2
+is_gtk_build() {
+    [[ -x "$root/build/aether" ]] &&
+        [[ $(/usr/bin/timeout 3s "$root/build/aether" --build-toolkit 2>/dev/null) == GTK4 ]]
+}
+
+run_privileged() {
+    if (( EUID == 0 )); then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo -- "$@"
+    elif command -v doas >/dev/null 2>&1; then
+        doas "$@"
+    elif [[ -x /usr/bin/su ]]; then
+        local command
+        printf -v command '%q ' "$@"
+        /usr/bin/su -c "$command"
+    else
+        echo "Для установки зависимостей нужны sudo, doas или пароль root." >&2
+        return 1
+    fi
+}
+
+if [[ $# == 0 ]]; then
+    if [[ $EUID == 0 ]]; then
+        echo "Запусти bash install.sh от обычного пользователя." >&2
         exit 1
     fi
-    use_prebuilt=false
-    if [[ -x "$root/build/aether" ]] && QT_QPA_PLATFORM=offscreen "$root/build/aether" --version >/dev/null 2>&1; then
-        use_prebuilt=true
+
+    if [[ ! -x /usr/bin/pacman ]]; then
+        echo "Этот установщик предназначен для Arch Linux и требует pacman." >&2
+        exit 1
+    fi
+    required_pkgs=(gtk4 libcap curl polkit)
+    if ! is_gtk_build; then
+        # Cargo may be a mise shim without a selected Rust toolchain.
+        # Install Arch's toolchain and build tools, then build with /usr/bin first in PATH.
+        required_pkgs+=(rust pkgconf base-devel)
     fi
     missing_pkgs=()
-    if [[ $use_prebuilt == false ]]; then
-        for cmd in qmake6 make g++ setcap; do
-            if ! command -v "$cmd" >/dev/null; then
-                case "$cmd" in
-                    qmake6) missing_pkgs+=(qt6-base) ;;
-                    make|g++) missing_pkgs+=(base-devel) ;;
-                    setcap) missing_pkgs+=(libcap) ;;
-                esac
-            fi
-        done
-    elif ! command -v setcap >/dev/null; then
-        missing_pkgs+=(libcap)
-    fi
-    if command -v pacman >/dev/null 2>&1; then
-        for pkg in qt6-base qt6-declarative qt6-svg qt6-wayland libcap; do
-            if ! pacman -Q "$pkg" >/dev/null 2>&1; then
-                missing_pkgs+=("$pkg")
-            fi
-        done
-    fi
-    if (( ${#missing_pkgs[@]} > 0 )); then
-        mapfile -t unique_pkgs < <(printf '%s\n' "${missing_pkgs[@]}" | sort -u)
-        echo "Не найдены зависимости: ${unique_pkgs[*]}"
+    for pkg in "${required_pkgs[@]}"; do
+        if ! pacman -Q "$pkg" >/dev/null 2>&1; then missing_pkgs+=("$pkg"); fi
+    done
+    if [[ ${#missing_pkgs[@]} -gt 0 ]]; then
+        printf 'Не найдены зависимости: %s\n' "${missing_pkgs[@]}"
         if [[ -t 0 ]]; then
             read -r -p "Установить их через pacman сейчас? [Y/n] " answer
-            if [[ ${answer:-Y} =~ ^[NnНн]$ ]]; then
-                exit 1
-            fi
+            if [[ ${answer:-Y} =~ ^[NnНн]$ ]]; then exit 1; fi
         fi
-        sudo pacman -S --needed --noconfirm "${unique_pkgs[@]}"
+        run_privileged /usr/bin/pacman -S --needed "${missing_pkgs[@]}"
     fi
-    if [[ $use_prebuilt == false ]]; then
-        build_log=$(mktemp)
-        if ! sh "$root/bin/build" >"$build_log" 2>&1; then
-            cat "$build_log" >&2
-            rm -f "$build_log"
+    if ! is_gtk_build; then
+        if [[ ! -x /usr/bin/cargo || ! -x /usr/bin/rustc ]]; then
+            echo "Пакет Rust установлен не полностью: не найдены /usr/bin/cargo и /usr/bin/rustc." >&2
             exit 1
         fi
-        rm -f "$build_log"
+        env PATH=/usr/bin:/bin /bin/sh "$root/bin/build"
     fi
-    exec sudo -- /usr/bin/bash "$root/install.sh" --install
+    run_privileged /usr/bin/bash "$root/install.sh" --install
+    exit $?
 fi
 
-if [[ $EUID != 0 || $# != 1 ]]; then
-    echo "Run bash install.sh as your regular user." >&2
-    exit 1
-fi
-for file in "$root/build/aether" "$core"/{xray,geoip.dat,geosite.dat,LICENSE} "$desktop"/aether-vpn.{png,desktop}; do
+destination=
+case $1 in
+    --stage)
+        if [[ $# != 2 || ! -d $2 || $2 != /* ]]; then
+            echo "Укажите абсолютный путь к существующему каталогу пакета." >&2
+            exit 1
+        fi
+        destination=$(realpath -- "$2")
+        [[ $destination != / ]] || exit 1
+        ;;
+    --install)
+        if [[ $# != 1 || $EUID != 0 ]]; then
+            echo "Запусти bash install.sh от обычного пользователя." >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Неизвестный параметр установщика." >&2
+        exit 1
+        ;;
+esac
+
+for file in "$root/build/aether" "$core/xray" "$core/geoip.dat" "$core/geosite.dat" "$core/LICENSE" "$desktop/aether-vpn.png" "$desktop/aether-vpn.desktop"; do
     if [[ ! -f $file ]]; then
-        echo "Missing $file" >&2
+        echo "Отсутствует файл: $file" >&2
         exit 1
     fi
 done
-
-install -d -m 755 /opt/aether/bin /opt/aether/share
-stage=$(mktemp -d /opt/aether/.install.XXXXXX)
+bindir="$destination/opt/aether/bin"
+share="$destination/opt/aether/share"
+install -d -m 755 "$bindir" "$share"
+stage=$(mktemp -d "$destination/opt/aether/.install.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 install -m 755 "$core/xray" "$root/build/aether" "$stage/"
-setcap cap_net_admin+eip "$stage/xray"
-install -m 644 "$core/geoip.dat" "$core/geosite.dat" /opt/aether/bin/
-install -m 644 "$core/LICENSE" /opt/aether/share/xray-LICENSE
-install -m 644 "$desktop/aether-vpn.png" /opt/aether/share/
-mv -fT "$stage/xray" /opt/aether/bin/xray
-mv -fT "$stage/aether" /opt/aether/bin/aether
+install -m 644 "$core/geoip.dat" "$core/geosite.dat" "$stage/"
+if [[ -z $destination ]]; then setcap cap_net_admin+eip "$stage/xray"; fi
+install -m 644 "$core/LICENSE" "$share/xray-LICENSE"
+install -m 644 "$desktop/aether-vpn.png" "$share/"
+for file in geoip.dat geosite.dat xray aether; do
+    mv -fT "$stage/$file" "$bindir/$file"
+done
 
-install -Dm644 "$desktop/aether-vpn.png" /usr/share/icons/hicolor/512x512/apps/aether-vpn.png
-install -Dm644 "$desktop/aether-vpn.desktop" /usr/share/applications/aether-vpn.desktop
+install -Dm644 "$desktop/aether-vpn.png" "$destination/usr/share/icons/hicolor/512x512/apps/aether-vpn.png"
+applications="$destination/usr/share/applications"
+install -Dm644 "$desktop/aether-vpn.desktop" "$applications/ru.mikaela.Aether.desktop"
+if [[ -n $destination ]]; then exit 0; fi
+
+rm -f -- "$applications/aether-vpn.desktop"
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+    update-desktop-database -q "$applications" 2>/dev/null || true
 fi
-if pgrep -x aether >/dev/null 2>&1; then
-    echo "Aether VPN установлен. Закройте запущенную копию через значок в трее и откройте приложение заново из меню."
-else
-    echo "Aether VPN установлен. Откройте его из меню приложений."
-fi
+
+local_aether="$root/build/aether"
+caller="${SUDO_UID:-${PKEXEC_UID:-$UID}}"
+while IFS= read -r pid; do
+    running=$(readlink -- "/proc/$pid/exe" || true)
+    if [[ $running == "$local_aether" || $running == "$local_aether (deleted)" ]]; then
+        if kill -TERM "$pid" 2>/dev/null; then
+            echo "Остановлена копия Aether из каталога сборки (PID $pid)."
+        elif [[ $(readlink -- "/proc/$pid/exe") == "$local_aether" ]]; then
+            echo "Не удалось остановить копию Aether из каталога сборки (PID $pid)." >&2
+        fi
+    fi
+done < <(pgrep -x -u "$caller" aether)
+
+echo "Aether VPN установлен. Откройте его из меню приложений."

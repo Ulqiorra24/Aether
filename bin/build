@@ -1,17 +1,13 @@
 #!/bin/sh
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-mkdir -p "$ROOT/build"
-cd "$ROOT/build"
-
-CUR_VER="$(tr -d ' \r\n' < "$ROOT/VERSION")"
-if [ ! -f .built_version ] || [ "$(cat .built_version)" != "$CUR_VER" ]; then
-    rm -f main.o backend.o moc_backend.o aether
-fi
-
-qmake6 "$ROOT/aether.pro"
-make -j"$(nproc)"
-printf '%s\n' "$CUR_VER" > .built_version
-
-echo "Built $ROOT/build/aether"
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+mkdir -p "$root/build"
+jobs="${AETHER_BUILD_JOBS:-2}"
+cargo build --release --locked --manifest-path "$root/ui/Cargo.toml" \
+    --target-dir "$root/build/cargo" --jobs "$jobs"
+stage=$(mktemp "$root/build/.aether.XXXXXX")
+trap 'rm -f -- "$stage"' EXIT
+install -m 755 "$root/build/cargo/release/aether" "$stage"
+mv -fT "$stage" "$root/build/aether"
+"$root/build/aether" --version

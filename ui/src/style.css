@@ -1,0 +1,175 @@
+.aether {
+    background: #14101c;
+    color: #f5efff;
+}
+.aether headerbar {
+    background: #1e1729;
+    color: #f5efff;
+    border-bottom: 1px solid #392c48;
+}
+.aether button.control, .aether button.connect, .aether dropdown > button {
+    background: #312640;
+    color: #f5efff;
+    border: 1px solid #524060;
+    border-radius: 12px;
+    padding: 8px 16px;
+}
+.aether button.control:hover { background: #403250; }
+.aether .connect {
+    background: #d1b5ff;
+    color: #2c1745;
+    border: 0;
+    font-weight: bold;
+    padding: 12px 22px;
+}
+.aether .connect:hover { background: #e0caff; }
+.aether .status { font-size: 25px; font-weight: bold; }
+.aether .heading { font-size: 15px; font-weight: bold; }
+.aether .muted { color: #c2b4ce; }
+.aether .card {
+    background: #1e1729;
+    border: 1px solid #392c48;
+    border-radius: 16px;
+    padding: 16px;
+}
+.aether .metric {
+    background: #2a2036;
+    border-radius: 10px;
+    padding: 12px;
+}
+.aether .console,
+.aether .console textview,
+.aether .console textview text {
+    background: #100c16;
+    color: #efe5f8;
+}
+.aether { background: #120f1b; }
+.aether .sidebar {
+    background: #1b1525;
+    border-right: 1px solid #3c3048;
+    padding: 14px 12px;
+}
+.aether .brand { padding: 4px 8px 14px; }
+.aether .brand-title { font-size: 19px; font-weight: 900; }
+.aether .sidebar separator { margin-bottom: 10px; background: #3c3048; }
+.aether button.nav {
+    color: #c9bed6;
+    background: transparent;
+    border: 0;
+    border-radius: 12px;
+    box-shadow: none;
+    min-height: 34px;
+    padding: 4px 12px;
+}
+.aether button.nav:hover { background: #2b2138; }
+.aether button.nav.selected { background: #48286f; color: #faf4ff; font-weight: bold; }
+.aether .nav-icon { color: #cda9ff; min-width: 20px; }
+.aether .power-ring {
+    border: 2px solid #342444;
+    border-radius: 100px;
+    padding: 18px;
+}
+.aether button.power {
+    background: #231a32;
+    border: 2px solid #563080;
+    border-radius: 100px;
+    padding: 0;
+    box-shadow: none;
+}
+.aether button.power:hover { background: #302043; border-color: #9c68d8; }
+.aether button.power.active { background: #283036; border-color: #50c48e; }
+.aether button.power:disabled { opacity: 0.72; }
+.aether switch {
+    background: #312640;
+    border: 1px solid #524060;
+    box-shadow: none;
+}
+.aether switch:checked { background: #7245a4; border-color: #a379cb; }
+.aether switch slider { background: #cab7e2; border: 0; box-shadow: none; }
+.aether switch:checked slider { background: #f3e7ff; }
+.aether .subscription-status { color: #43d888; font-weight: bold; }
+.aether .server-list { background: transparent; }
+.aether .server-list row { border-radius: 14px; margin-bottom: 10px; }
+.aether .server-row {
+    background: #1b1525;
+    border: 1px solid #443452;
+    border-radius: 14px;
+    padding: 12px 16px;
+}
+.aether .server-list row:selected { background: transparent; color: #f5efff; }
+.aether .server-list row:selected .server-row { background: #382252; border-color: #b38ce4; }
+.aether .server-radio { color: #d1b5ff; font-size: 19px; }
+.aether .server-list row:selected .server-radio { color: #ffffff; }
+.aether button.control:checked { background: #48286f; border-color: #d1b5ff; }
+.aether .bubble-in, .aether .bubble-out { border-radius: 17px; padding: 10px 14px; }
+.aether .bubble-in { background: #2b2239; }
+.aether .bubble-out { background: #48286f; }
+.aether .news-title { color: #d1b5ff; font-weight: bold; }
+.aether .bubble-author { color: #dec8ff; font-size: 11px; font-weight: bold; }
+.aether .sidebar-footer { padding: 10px 11px; }
+.aether .footer-version, .aether .footer-state { font-size: 12px; font-weight: bold; }
+.aether .footer-version { color: #c9bed6; }
+.aether .footer-core { color: #a194b0; font-size: 10px; }
+.aether .footer-hint { color: #c2b4ce; font-size: 11px; }
+.aether separator.footer-divider { background: #443552; min-height: 1px; margin: 4px 0; }
+.aether .status-dot { min-width: 10px; min-height: 10px; border-radius: 5px; background: #ff4868; }
+.aether .status-dot.online { background: #38d681; }
+.aether .status-dot.pending { background: #e9b65b; }
+.aether image.nav-icon { min-width: 20px; color: #d1b5ff; }
+.aether image.nav-icon.icon-gold { color: #ffd063; }
+.aether image.nav-icon.icon-cyan { color: #5ad2ed; }
+.aether image.nav-icon.icon-lilac { color: #dec8ff; }
+.aether image.nav-icon.icon-slate { color: #a9bbe8; }
+.aether .home-pill {
+    color: #f5efff;
+    background: #2b2239;
+    border: 1px solid #443452;
+    border-radius: 20px;
+    font-weight: bold;
+    font-size: 13px;
+    padding: 7px 12px;
+}
+.aether button.subscription-refresh {
+    background: #2b2239;
+    color: #d1b5ff;
+    border: 1px solid #443452;
+    border-radius: 22px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    box-shadow: none;
+}
+.aether button.subscription-refresh:hover { background: #3a2950; }
+.aether .auth-page { background: linear-gradient(160deg, #1d152b, #130f1d 55%, #191128); }
+.aether .auth-logo {
+    background: #48286f;
+    border: 1px solid #70459e;
+    border-radius: 40px;
+}
+.aether .auth-title { font-size: 30px; font-weight: 900; }
+.aether .auth-card {
+    background: #1b1525;
+    border: 1px solid #443452;
+    border-radius: 24px;
+    padding: 19px;
+    margin-top: 7px;
+}
+.aether .auth-input {
+    background: #2b2239;
+    color: #f5efff;
+    border: 1px solid #443452;
+    border-radius: 12px;
+    min-height: 36px;
+    padding: 4px 12px;
+}
+.aether .auth-input:focus-within { border-color: #b98fe7; }
+.aether .auth-field-label { color: #c9bed6; font-size: 13px; font-weight: bold; }
+.aether button.auth-tab { min-height: 30px; padding: 2px 6px; font-size: 12px; }
+.aether .toast {
+    background: #2b2239;
+    color: #f5efff;
+    border: 1px solid #443452;
+    border-radius: 20px;
+    padding: 10px 15px;
+    font-size: 13px;
+}

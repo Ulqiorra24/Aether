@@ -7,4 +7,4 @@ Exec=/opt/aether/bin/aether
 Icon=aether-vpn
 Terminal=false
 Categories=Network;
-StartupWMClass=aether-vpn
+StartupWMClass=ru.mikaela.Aether
