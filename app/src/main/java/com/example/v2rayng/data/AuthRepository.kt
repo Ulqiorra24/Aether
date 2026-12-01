@@ -344,4 +344,84 @@ class AuthRepository {
                 Result.failure(e)
             }
         }
+
+    suspend fun passwordResetStart(baseUrl: String, email: String): Result<RegisterResponse> =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().put("email", email.trim())
+            val urlStr = "$baseUrl/api/account/password-reset/start"
+            try {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15_000
+                    readTimeout = 15_000
+                    doOutput = true
+                    doInput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Accept", "application/json")
+                }
+                OutputStreamWriter(conn.outputStream, "UTF-8").use { os ->
+                    os.write(payload.toString())
+                    os.flush()
+                }
+                val statusCode = conn.responseCode
+                val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
+                val text = BufferedReader(InputStreamReader(stream ?: conn.inputStream, "UTF-8")).use { it.readText() }
+                val json = try { JSONObject(text) } catch (_: Exception) { JSONObject() }
+                val challengeId = json.optString("challenge_id", "")
+                val msg = json.optString("message", "Код восстановления отправлен на Email")
+                if (statusCode in 200..299) {
+                    Result.success(RegisterResponse(isVerificationRequired = true, challengeId = challengeId.ifBlank { "ok" }, message = msg))
+                } else {
+                    Result.failure(Exception(json.optString("message", json.optString("error", "Ошибка сервера ($statusCode)"))))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun passwordResetVerify(baseUrl: String, challengeId: String, code: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().put("challenge_id", challengeId.trim()).put("code", code.trim())
+            val urlStr = "$baseUrl/api/account/password-reset/verify"
+            postSimple(urlStr, payload)
+        }
+
+    suspend fun passwordResetFinish(baseUrl: String, challengeId: String, code: String, password: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().put("challenge_id", challengeId.trim())
+                .put("code", code.trim())
+                .put("password", password)
+                .put("repeat_password", password)
+            val urlStr = "$baseUrl/api/account/password-reset/finish"
+            postSimple(urlStr, payload)
+        }
+
+    private fun postSimple(urlStr: String, payload: JSONObject): Result<String> {
+        return try {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 15_000
+                doOutput = true
+                doInput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "application/json")
+            }
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { os ->
+                os.write(payload.toString())
+                os.flush()
+            }
+            val statusCode = conn.responseCode
+            val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
+            val text = BufferedReader(InputStreamReader(stream ?: conn.inputStream, "UTF-8")).use { it.readText() }
+            val json = try { JSONObject(text) } catch (_: Exception) { JSONObject() }
+            if (statusCode in 200..299) {
+                Result.success(json.optString("message", "Пароль успешно изменен"))
+            } else {
+                Result.failure(Exception(json.optString("message", json.optString("error", "Ошибка сервера ($statusCode)"))))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

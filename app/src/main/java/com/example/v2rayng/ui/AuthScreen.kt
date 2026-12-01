@@ -239,7 +239,21 @@ fun AuthScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp, bottom = 2.dp)
+                            ) {
+                                TextButton(
+                                    onClick = { viewModel.openPasswordReset() },
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Восстановить пароль", color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
 
                             Button(
                                 onClick = {
@@ -661,4 +675,177 @@ fun AuthScreen(
             Spacer(Modifier.height(32.dp))
         }
     }
+
+    if (viewModel.showPasswordResetDialog) {
+        PasswordResetDialog(viewModel = viewModel)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PasswordResetDialog(viewModel: MainViewModel) {
+    var emailInput by remember { mutableStateOf(viewModel.resetEmail) }
+    var codeInput by remember { mutableStateOf(viewModel.resetCode) }
+    var passwordInput by remember { mutableStateOf("") }
+    var repeatPasswordInput by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    val palette = MaterialTheme.colorScheme
+
+    AlertDialog(
+        onDismissRequest = { viewModel.closePasswordReset() },
+        title = {
+            Text("Восстановление пароля", fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val msg = viewModel.resetMessage
+                if (!msg.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.primaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            color = palette.onPrimaryContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                val err = viewModel.resetError
+                if (!err.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.errorContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = err,
+                            color = palette.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                when (viewModel.resetStep) {
+                    0 -> {
+                        Text(
+                            "Введите Email, указанный при регистрации. На него придет код подтверждения.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = emailInput,
+                            onValueChange = { emailInput = it; viewModel.resetError = null },
+                            label = { Text("Email") },
+                            placeholder = { Text("example@domain.com") },
+                            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    1 -> {
+                        Text(
+                            "Введите 6-значный код, отправленный на ${viewModel.resetEmail}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = codeInput,
+                            onValueChange = { codeInput = it.take(6); viewModel.resetError = null },
+                            label = { Text("Код из письма") },
+                            placeholder = { Text("123456") },
+                            leadingIcon = { Icon(Icons.Default.Key, contentDescription = null) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    2 -> {
+                        Text(
+                            "Введите новый пароль (не менее 8 символов)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = { passwordInput = it; viewModel.resetError = null },
+                            label = { Text("Новый пароль") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = null
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = repeatPasswordInput,
+                            onValueChange = { repeatPasswordInput = it; viewModel.resetError = null },
+                            label = { Text("Повторите пароль") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                            singleLine = true,
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when (viewModel.resetStep) {
+                        0 -> viewModel.startPasswordReset(emailInput)
+                        1 -> viewModel.verifyPasswordResetCode(codeInput)
+                        2 -> viewModel.finishPasswordReset(passwordInput, repeatPasswordInput, onSuccess = {})
+                    }
+                },
+                enabled = !viewModel.isResetLoading,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                if (viewModel.isResetLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = palette.onPrimary)
+                } else {
+                    Text(
+                        when (viewModel.resetStep) {
+                            0 -> "Отправить код"
+                            1 -> "Проверить код"
+                            else -> "Подтвердить"
+                        }
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { viewModel.closePasswordReset() }) {
+                Text("Отмена")
+            }
+        },
+        shape = RoundedCornerShape(24.dp)
+    )
 }

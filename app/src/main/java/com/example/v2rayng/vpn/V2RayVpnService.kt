@@ -365,10 +365,10 @@ class V2RayVpnService : VpnService() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             } else {
-                addLog("INFO", "VPN успешно подключён!")
-                mutableStatus.value = VpnStatus(VpnPhase.CONNECTED, "VPN подключён. Соединение через сервер проверено.")
+                addLog("INFO", "Сетевая защита успешно включена!")
+                mutableStatus.value = VpnStatus(VpnPhase.CONNECTED, "Сетевая защита Включена. Соединение через сервер проверено.")
                 currentConnectedUri.value = uri
-                startForeground(NOTIFICATION_ID, notification("VPN подключён"))
+                startForeground(NOTIFICATION_ID, notification("Сетевая защита Включена"))
                 startWatchdog(allNodeUris, allNodeNames, uri, bypassLan, bypassRu)
                 startSupportPolling()
             }
@@ -448,11 +448,11 @@ class V2RayVpnService : VpnService() {
 
                                     core?.stopLoop()
                                     core?.startLoop(config, tunInterface!!.fd)
-                                    addLog("INFO", "VPN автоматически переключён на: $nextName")
+                                    addLog("INFO", "Сетевая защита автоматически переключена на: $nextName")
                                     currentConnectedUri.value = currentUri
                                     withContext(Dispatchers.Main) {
-                                        mutableStatus.value = VpnStatus(VpnPhase.CONNECTED, "VPN подключён к $nextName")
-                                        startForeground(NOTIFICATION_ID, notification("VPN подключён к $nextName"))
+                                        mutableStatus.value = VpnStatus(VpnPhase.CONNECTED, "Сетевая защита Включена ($nextName)")
+                                        startForeground(NOTIFICATION_ID, notification("Сетевая защита Включена ($nextName)"))
                                     }
                                 } catch (e: Exception) {
                                     addLog("ERROR", "Ошибка смены сервера: ${e.message}")
@@ -674,7 +674,7 @@ class V2RayVpnService : VpnService() {
         }
     }
 
-    private fun requestStop(message: String = "VPN отключён") {
+    private fun requestStop(message: String = "Сетевая защита отключена") {
         if (stopping) return
         stopping = true
         stopRequested = true
@@ -817,7 +817,7 @@ class V2RayVpnService : VpnService() {
         runCatching { probeSocket?.close() }
         currentConnectedUri.value = null
         if (mutableStatus.value.phase != VpnPhase.ERROR) {
-            mutableStatus.value = VpnStatus(VpnPhase.DISCONNECTED, "VPN отключён")
+            mutableStatus.value = VpnStatus(VpnPhase.DISCONNECTED, "Сетевая защита отключена")
         }
         // Cleanup is serialized across service instances and never blocks the main thread.
         scope.launch {

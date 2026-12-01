@@ -1129,6 +1129,104 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         authMessage = null
     }
 
+    var showPasswordResetDialog by mutableStateOf(false)
+    var resetStep by mutableStateOf(0)
+    var resetEmail by mutableStateOf("")
+    var resetChallengeId by mutableStateOf("")
+    var resetCode by mutableStateOf("")
+    var resetMessage by mutableStateOf<String?>(null)
+    var resetError by mutableStateOf<String?>(null)
+    var isResetLoading by mutableStateOf(false)
+
+    fun openPasswordReset() {
+        showPasswordResetDialog = true
+        resetStep = 0
+        resetEmail = ""
+        resetChallengeId = ""
+        resetCode = ""
+        resetMessage = null
+        resetError = null
+    }
+
+    fun closePasswordReset() {
+        showPasswordResetDialog = false
+        resetStep = 0
+        resetEmail = ""
+        resetChallengeId = ""
+        resetCode = ""
+        resetMessage = null
+        resetError = null
+    }
+
+    fun startPasswordReset(email: String) {
+        if (email.isBlank() || !email.contains("@")) {
+            resetError = "Введите корректный Email"
+            return
+        }
+        isResetLoading = true
+        resetError = null
+        resetMessage = null
+        viewModelScope.launch {
+            val result = authRepository.passwordResetStart(fixedHost, email)
+            isResetLoading = false
+            result.onSuccess { res ->
+                resetChallengeId = res.challengeId ?: "ok"
+                resetEmail = email
+                resetStep = 1
+                resetMessage = res.message.ifBlank { "Код восстановления отправлен на Email" }
+            }.onFailure { error ->
+                resetError = error.localizedMessage ?: "Ошибка отправки запроса"
+            }
+        }
+    }
+
+    fun verifyPasswordResetCode(code: String) {
+        if (code.length < 6) {
+            resetError = "Введите 6-значный код из письма"
+            return
+        }
+        isResetLoading = true
+        resetError = null
+        resetMessage = null
+        viewModelScope.launch {
+            val result = authRepository.passwordResetVerify(fixedHost, resetChallengeId, code)
+            isResetLoading = false
+            result.onSuccess { _ ->
+                resetCode = code
+                resetStep = 2
+                resetMessage = "Введите новый пароль"
+            }.onFailure { error ->
+                resetError = error.localizedMessage ?: "Неверный код"
+            }
+        }
+    }
+
+    fun finishPasswordReset(pass: String, repeatPass: String, onSuccess: () -> Unit) {
+        if (pass.length < 8) {
+            resetError = "Пароль должен содержать не менее 8 символов"
+            return
+        }
+        if (pass != repeatPass) {
+            resetError = "Пароли не совпадают"
+            return
+        }
+        isResetLoading = true
+        resetError = null
+        resetMessage = null
+        viewModelScope.launch {
+            val result = authRepository.passwordResetFinish(fixedHost, resetChallengeId, resetCode, pass)
+            isResetLoading = false
+            result.onSuccess { msg ->
+                resetMessage = msg.ifBlank { "Пароль успешно изменен" }
+                authMessage = "Пароль успешно изменен. Войдите с новым паролем."
+                onSuccess()
+                closePasswordReset()
+            }.onFailure { error ->
+                resetError = error.localizedMessage ?: "Ошибка смены пароля"
+            }
+        }
+    }
+
     fun updatePaymentEmail(email: String) {
         paymentEmail = email
         prefs.paymentEmail = email
@@ -1665,7 +1763,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 action = "STOP"
             }
             context.startService(intent)
-            statusMessage = "VPN отключен"
+            statusMessage = "Сетевая защита отключена"
         } else {
             if (isSubscriptionExpired) {
                 statusMessage = "Подписка истекла. Продлите доступ"
