@@ -2,7 +2,7 @@ use crate::locale::tr;
 use aether_core::{http::Request, update::Task};
 use gtk::{glib, prelude::*};
 use serde_json::{json, Value};
-use std::{cell::RefCell, fs, os::unix::fs::DirBuilderExt, path::PathBuf, rc::Rc, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{cell::RefCell, fs, os::unix::fs::DirBuilderExt, path::{Path, PathBuf}, rc::Rc, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 use crate::{net, VERSION};
 
@@ -43,6 +43,12 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
     feedback.set_wrap(true);
     feedback.set_xalign(0.0);
     layout.append(&feedback);
+    let package_managed = Path::new("/usr/share/aether/package-managed").is_file();
+    if package_managed {
+        feedback.set_text(&format!(
+            "Доступна версия {tag}. Скачайте DEB или RPM на странице релиза и обновите приложение через пакетный менеджер."
+        ));
+    }
     let notes = gtk::TextView::builder().editable(false).wrap_mode(gtk::WrapMode::WordChar)
         .top_margin(10).left_margin(10).right_margin(10).bottom_margin(10).build();
     let scroll = gtk::ScrolledWindow::builder().child(&notes).min_content_height(130).build();
@@ -59,10 +65,18 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
     let install = gtk::Button::with_label(tr("Скачать и обновить"));
     install.add_css_class("connect");
     install.set_sensitive(info["url"].as_str().is_some_and(|url| !url.is_empty()));
+    install.set_visible(!package_managed);
     let cancel = gtk::Button::with_label(tr("Отменить скачивание"));
     cancel.add_css_class("control");
     cancel.set_visible(false);
     actions.append(&install);
+    if package_managed {
+        let releases = gtk::LinkButton::with_label(
+            "https://github.com/Ulqiorra24/Aether-Arch/releases/latest",
+            tr("Открыть страницу релиза"),
+        );
+        actions.append(&releases);
+    }
     actions.append(&cancel);
     layout.append(&actions);
 

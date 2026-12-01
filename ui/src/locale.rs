@@ -59,6 +59,7 @@ pub fn tr(text: &str) -> &str {
         "Успешный вход в аккаунт" => "Signed in successfully",
         "Вы вышли из аккаунта" => "You signed out",
         "Список серверов обновился" => "Server list updated",
+        "Открыть страницу релиза" => "Open release page",
         _ => text,
     }
 }
