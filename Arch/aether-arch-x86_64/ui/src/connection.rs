@@ -177,7 +177,7 @@ pub fn https_latency(uri: &str, interface: Option<&str>) -> Option<u128> {
         if Instant::now() >= deadline || probe.poll().ok()?["exited"].is_number() { return None; }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let response = Command::new("/usr/bin/curl").args([
+    let response = Command::new("curl").args([
         "--disable", "--silent", "--noproxy", "", "--proto", "=https",
         "--proxy", &format!("socks5h://{address}"), "--max-time", "8",
         "--max-filesize", "4096", "--output", "/dev/null",

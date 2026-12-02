@@ -105,6 +105,7 @@ DESKTOP
         --appdir "$appdir" \
         --executable "$appdir/usr/bin/aether" \
         --executable "$appdir/usr/bin/xray" \
+        --executable "$(command -v curl)" \
         --desktop-file "$appdir/usr/share/applications/ru.mikaela.Aether.desktop" \
         --icon-file "$source_root/desktop/aether-vpn.png" \
         --plugin gtk \

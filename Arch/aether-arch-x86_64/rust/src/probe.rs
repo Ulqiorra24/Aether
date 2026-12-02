@@ -8,7 +8,7 @@ pub struct Probe {
 
 impl Probe {
     pub fn start() -> io::Result<Self> {
-        let child = Command::new("/usr/bin/curl")
+        let child = Command::new("curl")
             .args([
                 "--disable", "--silent", "--show-error", "--noproxy", "",
                 "--proxy", "socks5h://127.0.0.1:20808", "--proto", "=https",

@@ -136,7 +136,9 @@ fn build_config(input: &Value) -> Result<String, String> {
 impl Request {
     pub fn start(input: &Value) -> Result<Self, String> {
         let mut config = build_config(input)?;
-        let mut cmd = Command::new("/usr/bin/curl");
+        // Resolve curl through PATH: it may be installed outside /usr/bin on
+        // non-Debian systems (and /bin/curl is common on merged-/usr setups).
+        let mut cmd = Command::new("curl");
         cmd.args(["--disable", "--silent", "--show-error", "--suppress-connect-headers",
                   "--proto", "=http,https", "--config", "-"]);
         let download = if let Some(path) = input["downloadPath"].as_str() {
@@ -153,7 +155,13 @@ impl Request {
             None
         };
         let mut child = cmd.stdin(Stdio::piped()).stderr(Stdio::piped())
-            .spawn().map_err(|error| error.to_string())?;
+            .spawn().map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    "Не найден curl. Установите пакет curl и повторите попытку".to_owned()
+                } else {
+                    error.to_string()
+                }
+            })?;
         let mut stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().map(|stdout| capture(stdout, MAX_BODY + 128 * 1024));
         let stderr = capture(child.stderr.take().unwrap(), 4096);
