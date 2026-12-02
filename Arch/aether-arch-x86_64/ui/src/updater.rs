@@ -72,7 +72,7 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
     actions.append(&install);
     if package_managed {
         let releases = gtk::LinkButton::with_label(
-            "https://github.com/Ulqiorra24/Aether-Arch/releases/latest",
+            "https://github.com/Ulqiorra24/Aether/releases/latest",
             tr("Открыть страницу релиза"),
         );
         actions.append(&releases);

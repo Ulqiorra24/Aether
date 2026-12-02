@@ -1,108 +1,81 @@
-name: Build and Release Aether Arch
+name: Build and Release Aether Linux
 
 on:
   push:
-    branches: [ "main" ]
-    tags: [ "v*" ]
+    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: aether-arch-release-${{ github.ref }}
+  group: aether-linux-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-    - name: Read version from VERSION
-      id: version
-      shell: bash
-      run: |
-        set -euo pipefail
-        ver=$(tr -d ' \r\n' < VERSION)
-        if [[ -z "$ver" ]]; then
-          echo "Error: VERSION file is empty" >&2
-          exit 1
-        fi
-        printf 'name=%s\n' "$ver" >> "$GITHUB_OUTPUT"
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
 
-    - name: Build and test inside Arch Linux container
-      run: |
-        set -euo pipefail
-        mkdir -p dist
-        docker run --rm -v "$PWD:/src" -w /src archlinux:latest bash -exc '
-          pacman -Syu --noconfirm --needed base-devel gtk4 libcap curl rust cargo pkgconf
-          useradd -m builder
-          rm -rf /tmp/aether-work
-          cp -a /src /tmp/aether-work
-          rm -rf /tmp/aether-work/build /tmp/aether-work/.git /tmp/aether-work/.github /tmp/aether-work/dist
-          chown -R builder:builder /tmp/aether-work
-          su - builder -c "cd /tmp/aether-work && ./bin/build && ./bin/test"
-          cp /tmp/aether-work/build/aether /tmp/aether-prebuilt
-          rm -rf /tmp/aether-work/build
-          mkdir -p /tmp/aether-work/build
-          mv /tmp/aether-prebuilt /tmp/aether-work/build/aether
-          mkdir -p /tmp/pkg/aether
-          cp -a /tmp/aether-work/. /tmp/pkg/aether/
-          tar -C /tmp/pkg -czf /src/dist/aether-arch-x86_64.tar.gz aether
-        '
-
-    - name: Build DEB and RPM packages in Debian 12
-      run: |
-        set -euo pipefail
-        mkdir -p dist
-        docker run --rm -v "$PWD:/src" -w /src rust:1-bookworm bash -exc '
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libgtk-4-dev libcap2-bin curl policykit-1 \
-            dpkg-dev rpm ca-certificates
-          useradd -m builder
-          rm -rf /tmp/aether-package-work
-          cp -a /src /tmp/aether-package-work
-          rm -rf /tmp/aether-package-work/build /tmp/aether-package-work/.git \
-            /tmp/aether-package-work/.github /tmp/aether-package-work/dist
-          chown -R builder:builder /tmp/aether-package-work
-          su -s /bin/bash builder -c \
-            "export PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin; cd /tmp/aether-package-work && ./bin/build && ./scripts/build-linux-packages.sh"
-          cp /tmp/aether-package-work/dist/*.deb /src/dist/
-          cp /tmp/aether-package-work/dist/*.rpm /src/dist/
-        '
+            dpkg-dev file python3 patchelf
 
-    - name: Upload Archive Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: aether-linux-${{ steps.version.outputs.name }}-x86_64
-        path: |
-          dist/aether-arch-x86_64.tar.gz
-          dist/*.deb
-          dist/*.rpm
+      - name: Read version
+        id: version
+        run: |
+          ver=$(tr -d ' \r\n' < Arch/aether-arch-x86_64/VERSION)
+          test -n "$ver"
+          echo "name=$ver" >> "$GITHUB_OUTPUT"
 
-    - name: Publish GitHub Release
-      if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-      env:
-        GH_TOKEN: ${{ github.token }}
-        GH_REPO: ${{ github.repository }}
-        RELEASE_VERSION: ${{ steps.version.outputs.name }}
-      run: |
-        set -euo pipefail
-        if gh release view "v$RELEASE_VERSION" >/dev/null 2>&1; then
-          gh release upload "v$RELEASE_VERSION" dist/aether-arch-x86_64.tar.gz dist/*.deb dist/*.rpm --clobber
-        else
-          gh release create "v$RELEASE_VERSION" dist/aether-arch-x86_64.tar.gz dist/*.deb dist/*.rpm \
-            --target "${{ github.sha }}" \
-            --title "Aether v$RELEASE_VERSION" \
-            --notes "Релиз сетевой защиты Aether для Linux v$RELEASE_VERSION" \
-            --latest
-        fi
+      - name: Build and package
+        run: |
+          set -euo pipefail
+          cd Arch/aether-arch-x86_64
+          ./bin/build
+          ./bin/test
+          cd ../..
+          mkdir -p dist
+          tar -C Arch -czf dist/aether-arch-x86_64.tar.gz \
+            --exclude='aether-arch-x86_64/build/cargo' aether-arch-x86_64
+          bash DEB/build.sh
+          cp DEB/dist/*.deb dist/
+          bash AppImage/build.sh
+          cp AppImage/dist/*.AppImage dist/
 
-    - name: Notify website of release update
-      if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-      run: |
-        echo "Notifying website https://app.mikaela-go.ru/api/sync-release?target=arch..."
-        curl -fsS --max-time 30 "https://app.mikaela-go.ru/api/sync-release?target=arch" || true
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-linux-${{ steps.version.outputs.name }}-x86_64
+          path: dist/*
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          if gh release view "v$RELEASE_VERSION" >/dev/null 2>&1; then
+            gh release upload "v$RELEASE_VERSION" dist/* --clobber
+          else
+            gh release create "v$RELEASE_VERSION" dist/* \
+              --target "${{ github.sha }}" \
+              --title "Aether v$RELEASE_VERSION" \
+              --notes "Релиз сетевой защиты Aether для Linux v$RELEASE_VERSION" \
+              --latest
+          fi
+
+      - name: Notify website
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: curl -fsS --max-time 30 "https://app.mikaela-go.ru/api/sync-release?target=arch" || true

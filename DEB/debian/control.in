@@ -1,0 +1,9 @@
+Package: aether
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: amd64
+Depends: libgtk-4-1, libcap2-bin, curl, policykit-1
+Maintainer: Ulqiorra24 <71073304+Ulqiorra24@users.noreply.github.com>
+Description: Aether network protection client
+ GTK4 desktop client with Xray-core for protected network routing.

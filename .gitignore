@@ -1,7 +1,8 @@
-/build/
-/dist/
-/AppImage/dist/
-/target/
+# Build output and packaged files
+**/build/
+**/target/
+**/dist/
 *.log
 core
 core.*
+*.bak*

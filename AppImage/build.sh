@@ -2,10 +2,7 @@
 set -euo pipefail
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-source_root=$(CDPATH= cd -- "$here/.." && pwd -P)
-if [[ ! -f "$source_root/VERSION" ]]; then
-    source_root=$(CDPATH= cd -- "$here/../Arch/aether-arch-x86_64" && pwd -P)
-fi
+source_root=$(CDPATH= cd -- "$here/../Arch/aether-arch-x86_64" && pwd -P)
 version=$(tr -d ' \r\n' < "$source_root/VERSION")
 case "$version" in ''|*[!0-9.]*|.*|*.) echo "Invalid VERSION: $version" >&2; exit 1 ;; esac
 if [[ $(uname -m) != x86_64 ]]; then
@@ -17,7 +14,7 @@ for command in curl tar install file pkg-config python3; do
 done
 
 # Build the app from the same source used by the Arch installer.
-PATH=/usr/bin:/bin "$source_root/bin/build"
+PATH="$HOME/.cargo/bin:/usr/bin:/bin" "$source_root/bin/build"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/aether-appimage.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -52,6 +49,14 @@ s = s.replace('copy_lib_tree "$gdk_pixbuf_binarydir" "$APPDIR/"',
     copy_lib_tree "$gdk_pixbuf_binarydir" "$APPDIR/"
 else
     mkdir -p "$APPDIR/${gdk_pixbuf_binarydir/$LD_GTK_LIBRARY_PATH//usr/lib}/loaders"
+fi''')
+s = s.replace('    "$gdk_pixbuf_query" > "$APPDIR/${gdk_pixbuf_cache_file/$LD_GTK_LIBRARY_PATH//usr/lib}"',
+'''    "$gdk_pixbuf_query" > "$APPDIR/${gdk_pixbuf_cache_file/$LD_GTK_LIBRARY_PATH//usr/lib}"
+else
+    : > "$APPDIR/${gdk_pixbuf_cache_file/$LD_GTK_LIBRARY_PATH//usr/lib}"''')
+s = s.replace('sed -i "s|$gdk_pixbuf_moduledir/||g" "$APPDIR/${gdk_pixbuf_cache_file/$LD_GTK_LIBRARY_PATH//usr/lib}"',
+'''if [ -f "$APPDIR/${gdk_pixbuf_cache_file/$LD_GTK_LIBRARY_PATH//usr/lib}" ]; then
+    sed -i "s|$gdk_pixbuf_moduledir/||g" "$APPDIR/${gdk_pixbuf_cache_file/$LD_GTK_LIBRARY_PATH//usr/lib}"
 fi''')
 # Replace the query/cache block as a whole; this remains safe if the plugin
 # script is already patched from a previous build attempt.

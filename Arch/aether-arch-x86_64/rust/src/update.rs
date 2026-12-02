@@ -89,7 +89,7 @@ fn release_json(url: &str, accept: &str) -> Result<Value, String> {
 }
 
 fn check_release(current: &str) -> Result<Value, String> {
-    let github = release_json("https://api.github.com/repos/Ulqiorra24/Aether-Arch/releases/latest",
+    let github = release_json("https://api.github.com/repos/Ulqiorra24/Aether/releases/latest",
                               "application/vnd.github+json")
         .and_then(|release| crate::app_data::transform("github_release", &release));
     let mut release = match github {
@@ -100,7 +100,7 @@ fn check_release(current: &str) -> Result<Value, String> {
             let tag = fallback["tag"].as_str().filter(|tag| !tag.trim().is_empty())
                 .ok_or("Сервер не вернул версию")?.trim();
             json!({"tag": tag, "notes": fallback["release_notes"],
-                "url": format!("https://github.com/Ulqiorra24/Aether-Arch/releases/download/{tag}/aether-arch-x86_64.tar.gz")})
+                "url": format!("https://github.com/Ulqiorra24/Aether/releases/download/{tag}/aether-arch-x86_64.tar.gz")})
         }
     };
     let available = crate::app_data::transform("newer", &json!({"remote": release["tag"], "current": current}))?["newer"] == true;
