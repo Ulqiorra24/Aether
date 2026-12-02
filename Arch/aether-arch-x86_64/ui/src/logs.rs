@@ -48,7 +48,7 @@ pub struct LogPage {
     pub copy: gtk::Button,
 }
 
-pub fn page() -> LogPage {
+pub fn page(toasts: std::rc::Rc<crate::toast::Toasts>) -> LogPage {
     let layout = gtk::Box::new(gtk::Orientation::Vertical, 12);
     layout.set_margin_top(16);
     layout.set_margin_bottom(16);
@@ -94,6 +94,7 @@ pub fn page() -> LogPage {
     copy.connect_clicked(move |button| {
         let content = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
         button.clipboard().set_text(&content);
+        toasts.push(tr("Лог скопирован"), 3);
     });
     let weak = layout.downgrade();
     glib::timeout_add_local(Duration::from_secs(1), move || {

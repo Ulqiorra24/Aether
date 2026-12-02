@@ -970,7 +970,7 @@ fn build(app: &gtk::Application) {
     refresh_group.register(&refresh);
 
     let open_logs = gio::SimpleAction::new("logs", None);
-    let logs = logs::page();
+    let logs = logs::page(toasts.clone());
     pages.add_named(&logs.widget, Some("logs"));
     open_logs.connect_activate({
         let pages = pages.downgrade();

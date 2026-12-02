@@ -257,14 +257,26 @@ pub fn prepare_connection(
     let host = server["address"].as_str().unwrap_or_default().to_owned();
     let port = server["port"].as_u64().unwrap_or_default();
     let mut resolved = None;
-    if transport == "xhttp" && security == "reality" && host.parse::<std::net::IpAddr>().is_err() {
+    if host.parse::<std::net::IpAddr>().is_err() {
         use std::net::ToSocketAddrs;
 
-        // The system resolver must run before TUN starts capturing DNS traffic.
-        let addresses: Vec<_> = (host.as_str(), port as u16)
-            .to_socket_addrs()
-            .map_err(|error| format!("Не удалось получить IP VPN-узла {host}: {error}"))?
-            .collect();
+        // Resolve before TUN starts capturing DNS traffic; retry transient resolver failures.
+        let mut addresses = Vec::new();
+        let mut last_error = None;
+        for attempt in 0..3 {
+            match (host.as_str(), port as u16).to_socket_addrs() {
+                Ok(results) => {
+                    addresses = results.collect();
+                    if !addresses.is_empty() { break; }
+                }
+                Err(error) => last_error = Some(error),
+            }
+            if attempt < 2 { std::thread::sleep(std::time::Duration::from_millis(250)); }
+        }
+        if addresses.is_empty() {
+            let detail = last_error.map_or_else(|| "адреса не найдены".to_owned(), |error| error.to_string());
+            return Err(format!("Не удалось получить IP VPN-узла {host}: {detail}"));
+        }
         let address = addresses.iter().find(|address| address.is_ipv4())
             .or_else(|| addresses.first().filter(|_| public_ipv6))
             .ok_or_else(|| format!("У VPN-узла {host} нет доступного IP-адреса"))?;

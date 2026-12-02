@@ -15,6 +15,7 @@ pub fn tr(text: &str) -> &str {
         "Обновления" => "Updates", "Выход" => "Quit", "Свернуть в трей" => "Hide to tray",
         "Серверы подписки" => "Subscription servers", "Обновить список" => "Refresh servers",
         "Сведения об узле" => "Server details", "Скопировать лог" => "Copy log",
+        "Лог скопирован" => "Log copied",
         "Подключить" => "Connect", "Отключить" => "Disconnect", "Подключение…" => "Connecting…",
         "Готовы к подключению" => "Ready to connect", "Сетевая защита отключена" => "Network protection is off",
         "Сетевая защита включена" => "Network protection is on", "Туннель Aether активен" => "Aether tunnel active",
