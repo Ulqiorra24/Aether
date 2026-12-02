@@ -20,7 +20,7 @@ impl Preferences {
             bypass_lan: settings["bypassLan"].as_bool().unwrap_or(true),
             bypass_ru: settings["bypassRu"].as_bool().unwrap_or(true),
             auto_connect: settings["autoConnect"].as_bool().unwrap_or(false),
-            grouped_nodes: settings["gtkGroupedNodes"].as_bool().unwrap_or(true),
+            grouped_nodes: settings["gtkGroupedNodes"].as_bool().unwrap_or(false),
         }
     }
 
