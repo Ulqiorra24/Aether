@@ -46,6 +46,7 @@ jobs:
           cd ../..
           mkdir -p dist
           tar -C Arch -czf dist/aether-arch-x86_64.tar.gz \
+            --transform='s,^aether-arch-x86_64,aether,' \
             --exclude='aether-arch-x86_64/build/cargo' aether-arch-x86_64
           bash DEB/build.sh
           cp DEB/dist/*.deb dist/
