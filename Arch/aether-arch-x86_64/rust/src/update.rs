@@ -60,11 +60,50 @@ fn run(input: &Value) -> Result<Value, String> {
         }
         Some("install") => {
             let root = path(input, "root")?;
-            execute(Command::new("/usr/bin/pkexec").arg("/usr/bin/bash")
-                .arg(root.join("install.sh")).arg("--install"))
+            execute(Command::new("/usr/bin/pkexec").arg("/opt/aether/bin/aether")
+                .arg("--apply-update").arg(root))
         }
         _ => Err("Неизвестная операция обновления".into()),
     }
+}
+
+/// Apply a previously validated release archive to the existing system install.
+/// This entry point is called through pkexec by the running GUI updater.
+pub fn apply_privileged(root: &Path) -> Result<(), String> {
+    if unsafe { libc::geteuid() } != 0 {
+        return Err("Установка обновления требует прав администратора".into());
+    }
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let bindir = Path::new("/opt/aether/bin");
+    let share = Path::new("/opt/aether/share");
+    let required = [
+        (root.join("build/aether"), bindir.join("aether"), 0o755),
+        (root.join("vendor/xray/xray"), bindir.join("xray"), 0o755),
+        (root.join("vendor/xray/geoip.dat"), bindir.join("geoip.dat"), 0o644),
+        (root.join("vendor/xray/geosite.dat"), bindir.join("geosite.dat"), 0o644),
+        (root.join("vendor/xray/LICENSE"), share.join("xray-LICENSE"), 0o644),
+        (root.join("desktop/aether-vpn.png"), share.join("aether-vpn.png"), 0o644),
+        (root.join("desktop/aether-vpn.desktop"), PathBuf::from("/usr/share/applications/ru.mikaela.Aether.desktop"), 0o644),
+    ];
+    if !root.join("install.sh").is_file() {
+        return Err("В архиве обновления отсутствует установочный пакет".into());
+    }
+    fs::create_dir_all(bindir).map_err(|error| error.to_string())?;
+    fs::create_dir_all(share).map_err(|error| error.to_string())?;
+    for (source, destination, mode) in required {
+        let metadata = fs::symlink_metadata(&source).map_err(|_| format!("В архиве отсутствует файл {}", source.display()))?;
+        if !metadata.file_type().is_file() {
+            return Err(format!("Недопустимый файл в архиве: {}", source.display()));
+        }
+        let temporary = destination.with_extension("aether-update-tmp");
+        fs::copy(&source, &temporary).map_err(|error| error.to_string())?;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(mode)).map_err(|error| error.to_string())?;
+        fs::rename(&temporary, &destination).map_err(|error| error.to_string())?;
+    }
+    let _ = Command::new("/usr/sbin/setcap").args(["cap_net_admin+eip", "/opt/aether/bin/xray"]).status();
+    let _ = Command::new("/usr/bin/gtk-update-icon-cache").args(["-q", "-t", "-f", "/usr/share/icons/hicolor"]).status();
+    let _ = Command::new("/usr/bin/update-desktop-database").args(["-q", "/usr/share/applications"]).status();
+    Ok(())
 }
 
 fn http_result(mut request: crate::http::Request) -> Result<Value, String> {

@@ -25,6 +25,17 @@ extern "C" fn terminate(_: libc::c_int) {
 }
 
 fn main() -> glib::ExitCode {
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|arg| arg == "--apply-update") {
+        let Some(root) = args.get(2) else {
+            eprintln!("Не указан каталог обновления");
+            return glib::ExitCode::FAILURE;
+        };
+        return match aether_core::update::apply_privileged(std::path::Path::new(root)) {
+            Ok(()) => glib::ExitCode::SUCCESS,
+            Err(error) => { eprintln!("{error}"); glib::ExitCode::FAILURE }
+        };
+    }
     if std::env::args().any(|arg| arg == "--build-toolkit") {
         println!("GTK4");
         return glib::ExitCode::SUCCESS;
@@ -325,6 +336,10 @@ fn build(app: &gtk::Application) {
     let divider = gtk::Separator::new(gtk::Orientation::Horizontal);
     divider.add_css_class("footer-divider");
     footer.append(&divider);
+    let update_notice = left_label("", "footer-update");
+    update_notice.set_wrap(true);
+    update_notice.set_visible(false);
+    footer.append(&update_notice);
     let status_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let status_dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     status_dot.set_valign(gtk::Align::Center);
@@ -716,15 +731,27 @@ fn build(app: &gtk::Application) {
         let parent = window.downgrade();
         let connection = connection.clone();
         let status = update_status.downgrade();
+        let update_notice = update_notice.downgrade();
         move |action, _| {
-            let (Some(parent), Some(status)) = (parent.upgrade(), status.upgrade()) else { return; };
+            let (Some(parent), Some(status), Some(update_notice)) =
+                (parent.upgrade(), status.upgrade(), update_notice.upgrade()) else { return; };
             action.set_enabled(false);
             status.set_visible(true);
             status.set_text(tr("Проверка обновлений…"));
-            let (action, parent_weak, connection) = (action.downgrade(), parent.downgrade(), connection.clone());
+            let (action, parent_weak, connection, update_notice) =
+                (action.downgrade(), parent.downgrade(), connection.clone(), update_notice.downgrade());
             updater::check(&parent, move |result| {
                 let Some(action) = action.upgrade() else { return; };
                 action.set_enabled(true);
+                if let Some(notice) = update_notice.upgrade() {
+                    if let Ok(info) = &result {
+                        let available = info["available"] == true;
+                        notice.set_visible(available);
+                        if available {
+                            notice.set_text(&format!("{} · {}", tr("Доступно новое обновление"), info["tag"].as_str().unwrap_or("")));
+                        }
+                    }
+                }
                 match result {
                     Ok(info) if info["available"] == true => {
                         status.set_visible(false);
@@ -739,6 +766,28 @@ fn build(app: &gtk::Application) {
         }
     });
     window.add_action(&open_updates);
+
+    let update_notice = update_notice.downgrade();
+    let startup_notice = update_notice.clone();
+    let update_parent = window.downgrade();
+    glib::timeout_add_local(Duration::from_secs(600), move || {
+        let Some(parent) = update_parent.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let notice_weak = update_notice.clone();
+        updater::check(&parent, move |result| {
+            if let Ok(info) = result {
+                let available = info["available"] == true;
+                if let Some(notice) = notice_weak.upgrade() {
+                    notice.set_visible(available);
+                    if available {
+                        notice.set_text(&format!("{} · {}", tr("Доступно новое обновление"), info["tag"].as_str().unwrap_or("")));
+                    }
+                }
+            }
+        });
+        glib::ControlFlow::Continue
+    });
 
     let details = gio::SimpleAction::new("details", None);
     let profile = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -940,6 +989,30 @@ fn build(app: &gtk::Application) {
     app.set_accels_for_action("win.logs", &["<Control>l"]);
     app.set_accels_for_action("win.toggle", &["<Control>Return"]);
     window.present();
+
+    if std::env::var_os("AETHER_PREVIEW_SMOKE").is_none() {
+        let parent = window.downgrade();
+        let connection = connection.clone();
+        let update_notice = startup_notice;
+        glib::idle_add_local_once(move || {
+            let Some(parent) = parent.upgrade() else { return; };
+            let parent_weak = parent.downgrade();
+            let notice_weak = update_notice.clone();
+            updater::check(&parent, move |result| {
+                if let Ok(info) = result {
+                    if info["available"] == true {
+                        if let Some(notice) = notice_weak.upgrade() {
+                            notice.set_text(&format!("{} · {}", tr("Доступно новое обновление"), info["tag"].as_str().unwrap_or("")));
+                            notice.set_visible(true);
+                        }
+                        if let Some(parent) = parent_weak.upgrade() {
+                            updater::show(&parent, info, move || connection.borrow_mut().stop());
+                        }
+                    }
+                }
+            });
+        });
+    }
 
     match std::env::var("AETHER_PREVIEW_SMOKE").as_deref() {
         Ok(mode @ ("nodes" | "guard")) => {

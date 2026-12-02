@@ -39,6 +39,7 @@ pub fn tr(text: &str) -> &str {
         "Сообщение в поддержку" => "Message support", "Отправить" => "Send",
         "Проверить обновления" => "Check for updates", "Скачать и обновить" => "Download and update",
         "Отменить скачивание" => "Cancel download", "Установлена последняя версия" => "Aether is up to date",
+        "Доступно новое обновление" => "New update available",
         "Основной" => "General", "Ядро" => "Core", "Туннель" => "Tunnel",
         "Осталось дней" => "Days remaining", "Подписки" => "Subscriptions", "Службы" => "Services", "Уведомления" => "Notifications",
         "Распаковка обновления…" => "Extracting update…",

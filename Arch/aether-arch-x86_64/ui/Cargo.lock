@@ -19,6 +19,7 @@ name = "aether-core"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "libc",
  "percent-encoding",
  "regex-lite",
  "serde_json",
