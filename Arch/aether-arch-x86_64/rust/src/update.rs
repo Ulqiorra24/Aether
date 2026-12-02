@@ -216,7 +216,11 @@ fn unpack(archive: &Path, destination: &Path) -> Result<PathBuf, String> {
     if !result["ok"].as_bool().unwrap_or(false) {
         return Err(format!("Ошибка распаковки архива: {}", result["details"].as_str().unwrap_or("")));
     }
-    for root in [destination.join("aether"), destination.to_owned()] {
+    for root in [
+        destination.join("aether"),
+        destination.join("aether-arch-x86_64"),
+        destination.to_owned(),
+    ] {
         if root.join("install.sh").is_file() { return Ok(root); }
     }
     Err("В архиве не найден install.sh".into())
