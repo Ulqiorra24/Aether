@@ -187,9 +187,9 @@ pub fn nodes(response: &Value, grouped: bool) -> Result<Vec<NodeDetails>, String
                 vpn::node_outbound(profile).ok()
                     .and_then(|outbound| vpn::node_endpoint(&outbound))
                     .is_some()
-            }).map(String::as_str).unwrap_or(uri)
+            }).cloned().unwrap_or_else(|| uri.to_owned())
         } else {
-            uri
+            uri.to_owned()
         };
         let mut node = NodeDetails {
             name: name.to_owned(),
@@ -201,7 +201,7 @@ pub fn nodes(response: &Value, grouped: bool) -> Result<Vec<NodeDetails>, String
             automatic,
             location: None,
         };
-        node.set_profile(uri)?;
+        node.set_profile(&uri)?;
         Some(node)
     }).collect();
     if nodes.is_empty() {
@@ -243,6 +243,33 @@ mod tests {
         assert_eq!(rows[0].endpoint, "example.org:443");
         assert_eq!(rows[0].protocol, "VLESS / XHTTP");
         assert_eq!(rows[0].host.as_deref(), Some("transport.example"));
+    }
+
+    #[test]
+    fn grouped_country_uses_a_valid_profile_when_first_candidate_is_invalid() {
+        let invalid = "vless://11111111-2222-4333-8444-555555555555@bad.example:443?type=tcp&security=reality#🇫🇮 broken";
+        let valid = "vless://11111111-2222-4333-8444-555555555555@helsinki.example:443?type=tcp&security=tls&sni=front.example#🇫🇮 tcp";
+        let response = json!({"status": 200, "bodyBase64": STANDARD.encode(format!("{invalid}\n{valid}"))});
+        let rows = nodes(&response, true).unwrap();
+        let finland = rows.iter().find(|row| row.name == "🇫🇮 Финляндия").unwrap();
+        assert_eq!(finland.endpoint, "helsinki.example:443");
+        assert_eq!(finland.candidates.len(), 2);
+    }
+
+    #[test]
+    fn subscription_keeps_all_finland_reality_profiles_with_xray_parameter_names() {
+        let id = "11111111-2222-4333-8444-555555555555";
+        let profiles = [
+            format!("vless://{id}@helsinki.example:443?type=tcp&security=reality&publicKey=key&serverName=front.example#🇫🇮 vless"),
+            format!("vless://{id}@helsinki.example:443?type=xhttp&security=reality&publicKey=key&serverName=front.example#🇫🇮 xhttp"),
+            format!("vless://{id}@helsinki.example:443?type=grpc&security=reality&publicKey=key&serverName=front.example#🇫🇮 gRPC"),
+        ];
+        let response = json!({"status": 200, "bodyBase64": STANDARD.encode(profiles.join("\n"))});
+        let rows = nodes(&response, false).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.iter().map(|row| row.protocol.as_str()).collect::<Vec<_>>(), [
+            "VLESS / TCP", "VLESS / XHTTP", "VLESS / GRPC",
+        ]);
     }
 }
 

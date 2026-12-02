@@ -153,31 +153,38 @@ pub fn vless_outbound(uri: &str) -> Result<Value, String> {
             .map(|(_, value)| decode(value))
             .unwrap_or_else(|| fallback.to_owned())
     };
+    let get_any = |names: &[&str], fallback: &str| {
+        names.iter().find_map(|name| {
+            query.iter().find(|(key, _)| decode(key) == *name)
+                .map(|(_, value)| decode(value))
+        }).unwrap_or_else(|| fallback.to_owned())
+    };
     let host = match url.host() {
         Some(Host::Ipv6(address)) => address.to_string(),
         _ => decode(url.host_str().unwrap_or_default()).to_lowercase(),
     };
-    let mut transport = get("type", "tcp").to_lowercase();
+    let mut transport = get_any(&["type", "network"], "tcp").to_lowercase();
     if transport == "splithttp" {
         transport = "xhttp".to_owned();
     }
-    let security = get("security", "none");
+    let security = get("security", "none").to_lowercase();
     let mut stream = json!({"network": transport, "security": security});
     match security.as_str() {
         "reality" => {
-            let key = get("pbk", "");
-            let server = get("sni", "");
+            let key = get_any(&["pbk", "publicKey"], "");
+            let server = get_any(&["sni", "serverName"], "");
             if key.is_empty() || server.is_empty() {
                 return Err("В подписке отсутствуют параметры REALITY.".to_owned());
             }
             stream["realitySettings"] = json!({
                 "serverName": server, "fingerprint": get("fp", "chrome"),
-                "publicKey": key, "shortId": get("sid", ""), "spiderX": get("spx", "/"),
+                "publicKey": key, "shortId": get_any(&["sid", "shortId"], ""),
+                "spiderX": get_any(&["spx", "spiderX"], "/"),
             });
         }
         "tls" => {
             stream["tlsSettings"] = json!({
-                "serverName": get("sni", &host), "fingerprint": get("fp", "chrome"),
+                "serverName": get_any(&["sni", "serverName"], &host), "fingerprint": get("fp", "chrome"),
             });
         }
         "none" => {}
@@ -201,7 +208,8 @@ pub fn vless_outbound(uri: &str) -> Result<Value, String> {
         }
         "grpc" => {
             stream["grpcSettings"] = json!({
-                "serviceName": get("serviceName", ""), "authority": get("authority", ""),
+                "serviceName": get_any(&["serviceName", "service_name", "path"], ""),
+                "authority": get("authority", ""),
                 "multiMode": get("mode", "") == "multi",
             });
         }
