@@ -117,7 +117,7 @@ mod tests {
             "dnsProvider": "Системный", "userToken": "fixture",
         }));
         assert_eq!(preferences.changes(), json!({
-            "bypassLan": false, "bypassRu": true, "autoConnect": true, "gtkGroupedNodes": true,
+            "bypassLan": false, "bypassRu": true, "autoConnect": true, "gtkGroupedNodes": false,
         }));
     }
 }
