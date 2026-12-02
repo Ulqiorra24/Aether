@@ -1,4 +1,4 @@
-use aether_core::{process::Process, traffic, vpn};
+use aether_core::{http::curl_command, process::Process, traffic, vpn};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -177,7 +177,7 @@ pub fn https_latency(uri: &str, interface: Option<&str>) -> Option<u128> {
         if Instant::now() >= deadline || probe.poll().ok()?["exited"].is_number() { return None; }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let response = Command::new("curl").args([
+    let response = curl_command().args([
         "--disable", "--silent", "--noproxy", "", "--proto", "=https",
         "--proxy", &format!("socks5h://{address}"), "--max-time", "8",
         "--max-filesize", "4096", "--output", "/dev/null",

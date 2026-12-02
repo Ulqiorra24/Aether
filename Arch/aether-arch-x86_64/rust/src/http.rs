@@ -11,6 +11,18 @@ use url::Url;
 
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
+/// Use the curl shipped beside the executable (as in AppImage), then PATH for
+/// regular installations.
+pub fn curl_command() -> Command {
+    let bundled = std::env::current_exe().ok()
+        .and_then(|exe| exe.parent().map(|parent| parent.join("curl")))
+        .filter(|path| path.is_file());
+    match bundled {
+        Some(path) => Command::new(path),
+        None => Command::new("curl"),
+    }
+}
+
 pub struct Request {
     child: Child,
     stdout: Option<JoinHandle<Vec<u8>>>,
@@ -136,9 +148,7 @@ fn build_config(input: &Value) -> Result<String, String> {
 impl Request {
     pub fn start(input: &Value) -> Result<Self, String> {
         let mut config = build_config(input)?;
-        // Resolve curl through PATH: it may be installed outside /usr/bin on
-        // non-Debian systems (and /bin/curl is common on merged-/usr setups).
-        let mut cmd = Command::new("curl");
+        let mut cmd = curl_command();
         cmd.args(["--disable", "--silent", "--show-error", "--suppress-connect-headers",
                   "--proto", "=http,https", "--config", "-"]);
         let download = if let Some(path) = input["downloadPath"].as_str() {
