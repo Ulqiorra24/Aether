@@ -182,6 +182,15 @@ pub fn nodes(response: &Value, grouped: bool) -> Result<Vec<NodeDetails>, String
                 uris.iter().filter_map(Value::as_str).map(str::to_owned).collect()
             }).unwrap_or_else(|| vec![uri.to_owned()])
         };
+        let uri = if grouped {
+            candidates.iter().find(|profile| {
+                vpn::node_outbound(profile).ok()
+                    .and_then(|outbound| vpn::node_endpoint(&outbound))
+                    .is_some()
+            }).map(String::as_str).unwrap_or(uri)
+        } else {
+            uri
+        };
         let mut node = NodeDetails {
             name: name.to_owned(),
             uri: String::new(),
