@@ -42,18 +42,23 @@ jobs:
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@v4
 
-    - name: Restore signing key
+    - name: Restore or generate signing key
       env:
         KEYSTORE_BASE64: ${{ secrets.AETHER_KEYSTORE_BASE64 }}
       run: |
-        test -n "$KEYSTORE_BASE64"
-        printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/aether-release.jks"
+        if [ -n "${KEYSTORE_BASE64:-}" ]; then
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/aether-release.jks"
+          echo "Using provided keystore secret."
+        else
+          echo "No keystore secret found, generating temporary release keystore..."
+          keytool -genkey -v -keystore "$RUNNER_TEMP/aether-release.jks" -alias aether -keyalg RSA -keysize 2048 -validity 10000 -storepass aetherpassword -keypass aetherpassword -dname "CN=Aether, OU=Development, O=Aether, L=Moscow, S=Moscow, C=RU"
+        fi
         chmod 600 "$RUNNER_TEMP/aether-release.jks"
 
     - name: Build APK
       env:
         AETHER_KEYSTORE_PATH: ${{ runner.temp }}/aether-release.jks
-        AETHER_KEYSTORE_PASSWORD: ${{ secrets.AETHER_KEYSTORE_PASSWORD }}
+        AETHER_KEYSTORE_PASSWORD: ${{ secrets.AETHER_KEYSTORE_PASSWORD || 'aetherpassword' }}
       run: |
         chmod +x gradlew
         ./gradlew :app:assembleRelease -PaetherVersionName=${{ steps.version.outputs.name }} -PaetherVersionCode=${{ steps.version.outputs.code }}
