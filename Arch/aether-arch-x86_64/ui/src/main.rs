@@ -202,7 +202,7 @@ fn server_row(node: &data::NodeDetails) -> (gtk::Box, gtk::Label, gtk::Label) {
     row.add_css_class("server-row");
     let info = gtk::Box::new(gtk::Orientation::Vertical, 3);
     info.set_hexpand(true);
-    info.append(&left_label(&node.name, "heading"));
+    info.append(&left_label(&data::display_name(&node.name), "heading"));
     let protocol = left_label(&node.protocol, "muted");
     info.append(&protocol);
     row.append(&info);
@@ -607,7 +607,7 @@ fn build(app: &gtk::Application) {
                         }
                     }
                 }
-                chosen.set_text(&format!("{}: {}", tr("Сервер"), node.name));
+                chosen.set_text(&format!("{}: {}", tr("Сервер"), data::display_name(&node.name)));
                 if let Err(error) = data::save_settings(serde_json::json!({"selectedServer": node.name})) {
                     feedback.set_text(&error);
                 }
@@ -936,7 +936,7 @@ fn build(app: &gtk::Application) {
                             logs::write("SUB", &format!("Подписка обновлена, записей: {}", items.len()));
                         }
                         if let Some(index) = index {
-                            chosen.set_text(&format!("{}: {}", tr("Сервер"), items[index].name));
+                            chosen.set_text(&format!("{}: {}", tr("Сервер"), data::display_name(&items[index].name)));
                         }
                         *nodes.borrow_mut() = items;
                         updating_selection.set(false);

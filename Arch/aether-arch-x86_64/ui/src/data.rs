@@ -7,6 +7,26 @@ use url::Url;
 
 const AUTO: &str = "Автовыбор (Быстрейший)";
 
+/// Turn Unicode regional-indicator flag pairs into their ASCII country code.
+/// This keeps subscription labels readable on Linux systems without an emoji font.
+pub fn display_name(name: &str) -> String {
+    let mut chars = name.chars().peekable();
+    let mut display = String::with_capacity(name.len());
+    while let Some(ch) = chars.next() {
+        let first = ch as u32;
+        if (0x1F1E6..=0x1F1FF).contains(&first) {
+            if chars.peek().is_some_and(|next| (0x1F1E6..=0x1F1FF).contains(&(*next as u32))) {
+                let second = chars.next().unwrap() as u32;
+                display.push(char::from(b'A' + (first - 0x1F1E6) as u8));
+                display.push(char::from(b'A' + (second - 0x1F1E6) as u8));
+                continue;
+            }
+        }
+        display.push(ch);
+    }
+    display
+}
+
 pub struct Session {
     pub account: Option<String>,
     pub days: Option<i64>,
