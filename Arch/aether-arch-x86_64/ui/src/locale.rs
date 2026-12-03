@@ -39,6 +39,7 @@ pub fn tr(text: &str) -> &str {
         "Обновить" => "Refresh", "Очистить историю" => "Clear history", "Отметить прочитанным" => "Mark as read",
         "Сообщение в поддержку" => "Message support", "Отправить" => "Send",
         "Проверить обновления" => "Check for updates", "Скачать и обновить" => "Download and update",
+        "Нажмите «Скачать и обновить», чтобы установить её поверх текущей." => "Click “Download and update” to install it over the current version.",
         "Отменить скачивание" => "Cancel download", "Установлена последняя версия" => "Aether is up to date",
         "Доступно новое обновление" => "New update available",
         "Основной" => "General", "Ядро" => "Core", "Туннель" => "Tunnel",

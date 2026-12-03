@@ -36,6 +36,16 @@ fn main() -> glib::ExitCode {
             Err(error) => { eprintln!("{error}"); glib::ExitCode::FAILURE }
         };
     }
+    if args.get(1).is_some_and(|arg| arg == "--apply-deb-update") {
+        let (Some(package), Some(version)) = (args.get(2), args.get(3)) else {
+            eprintln!("Не указан DEB-пакет или версия обновления");
+            return glib::ExitCode::FAILURE;
+        };
+        return match aether_core::update::apply_deb_privileged(std::path::Path::new(package), &version.to_string_lossy()) {
+            Ok(()) => glib::ExitCode::SUCCESS,
+            Err(error) => { eprintln!("{error}"); glib::ExitCode::FAILURE }
+        };
+    }
     if std::env::args().any(|arg| arg == "--build-toolkit") {
         println!("GTK4");
         return glib::ExitCode::SUCCESS;

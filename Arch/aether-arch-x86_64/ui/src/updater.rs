@@ -43,11 +43,17 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
     feedback.set_wrap(true);
     feedback.set_xalign(0.0);
     layout.append(&feedback);
-    let package_managed = Path::new("/usr/share/aether/package-managed").is_file() || std::env::var_os("APPIMAGE").is_some();
-    if package_managed {
+    let managed_marker = Path::new("/usr/share/aether/package-managed");
+    let package_deb = managed_marker.is_file() && (Path::new("/var/lib/dpkg/info/aether.list").is_file()
+        || fs::read_to_string(managed_marker).is_ok_and(|s| s.trim() == "deb"));
+    let appimage = std::env::var_os("APPIMAGE").is_some();
+    let release_page_only = appimage || (managed_marker.is_file() && !package_deb);
+    if release_page_only {
         feedback.set_text(&format!(
             "Доступна версия {tag}. Скачайте обновлённое приложение со страницы релизов."
         ));
+    } else if package_deb {
+        feedback.set_text(&format!("Доступна версия {tag}. {}", tr("Нажмите «Скачать и обновить», чтобы установить её поверх текущей.")));
     }
     let notes = gtk::TextView::builder().editable(false).wrap_mode(gtk::WrapMode::WordChar)
         .top_margin(10).left_margin(10).right_margin(10).bottom_margin(10).build();
@@ -65,12 +71,12 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
     let install = gtk::Button::with_label(tr("Скачать и обновить"));
     install.add_css_class("connect");
     install.set_sensitive(info["url"].as_str().is_some_and(|url| !url.is_empty()));
-    install.set_visible(!package_managed);
+    install.set_visible(!release_page_only);
     let cancel = gtk::Button::with_label(tr("Отменить скачивание"));
     cancel.add_css_class("control");
     cancel.set_visible(false);
     actions.append(&install);
-    if package_managed {
+    if release_page_only {
         let releases = gtk::LinkButton::with_label(
             "https://github.com/Ulqiorra24/Aether/releases/latest",
             tr("Открыть страницу релиза"),
@@ -81,6 +87,7 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
     layout.append(&actions);
 
     let release = info["url"].as_str().filter(|url| !url.is_empty()).map(str::to_owned);
+    let release_version = info["tag"].as_str().unwrap_or_default().to_owned();
     let download = Rc::new(RefCell::new(None::<glib::SourceId>));
     let before_install: Rc<dyn Fn()> = Rc::new(before_install);
     cancel.connect_clicked({
@@ -106,10 +113,10 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
                 Ok(work) => Rc::new(work),
                 Err(error) => { feedback.set_text(&error.to_string()); return; }
             };
-            let archive = work.0.join("update.tar.gz");
+            let archive = work.0.join(if package_deb { "update.deb" } else { "update.tar.gz" });
             let request = match Request::start(&json!({
                 "url": url, "downloadPath": archive, "followRedirects": true, "timeoutMs": 180000,
-                "headers": {"User-Agent": "Aether-Arch-Updater"},
+                "headers": {"User-Agent": "Aether-Linux-Updater"},
             })) {
                 Ok(request) => request,
                 Err(error) => { feedback.set_text(&error); return; }
@@ -122,6 +129,7 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
             let (download, feedback, cancel, install, gauge) =
                 (download.clone(), feedback.clone(), cancel.clone(), install.downgrade(), gauge.clone());
             let (dialog_weak, app_weak, before_install) = (dialog.downgrade(), app.downgrade(), before_install.clone());
+            let release_version = release_version.clone();
             let id = net::poll(&dialog, request, {
                 let gauge = gauge.clone();
                 move |status| {
@@ -155,7 +163,20 @@ pub fn show(parent: &gtk::ApplicationWindow, info: Value, before_install: impl F
                     };
                     match result {
                         Ok(value) if value["downloaded"] == true => {
-                            advance(&dialog, work, archive, before_install, on_done);
+                            if package_deb {
+                                before_install();
+                                let version = release_version.clone();
+                                task(&dialog, json!({"stage":"install-deb","package":archive,"version":version}), move |result| {
+                                    let _work = work;
+                                    on_done(result.and_then(|value| {
+                                        if value["ok"] == true { Ok(value) }
+                                        else if matches!(value["code"].as_i64(), Some(126 | 127)) { Err("Установка отменена".into()) }
+                                        else { Err(format!("Ошибка установки: {}", value["details"].as_str().unwrap_or_default())) }
+                                    }));
+                                });
+                            } else {
+                                advance(&dialog, work, archive, before_install, on_done);
+                            }
                         }
                         Ok(value) => on_done(Err(value["error"].as_str().filter(|text| !text.is_empty())
                             .unwrap_or("Не удалось скачать архив").to_owned())),

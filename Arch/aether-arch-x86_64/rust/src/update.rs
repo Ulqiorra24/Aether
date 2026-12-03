@@ -63,6 +63,12 @@ fn run(input: &Value) -> Result<Value, String> {
             execute(Command::new("/usr/bin/pkexec").arg("/opt/aether/bin/aether")
                 .arg("--apply-update").arg(root))
         }
+        Some("install-deb") => {
+            let package = path(input, "package")?;
+            execute(Command::new("/usr/bin/pkexec").arg("/opt/aether/bin/aether")
+                .arg("--apply-deb-update").arg(package)
+                .arg(input["version"].as_str().unwrap_or_default()))
+        }
         _ => Err("Неизвестная операция обновления".into()),
     }
 }
@@ -106,6 +112,34 @@ pub fn apply_privileged(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Install a downloaded Debian package over the existing DEB-managed install.
+pub fn apply_deb_privileged(package: &Path, expected_version: &str) -> Result<(), String> {
+    if unsafe { libc::geteuid() } != 0 {
+        return Err("Установка обновления требует прав администратора".into());
+    }
+    let metadata = fs::symlink_metadata(package).map_err(|error| error.to_string())?;
+    if !metadata.file_type().is_file() || metadata.len() == 0 {
+        return Err("Файл пакета обновления недоступен".into());
+    }
+    for (field, expected) in [("Package", "aether"), ("Architecture", "amd64")] {
+        let output = Command::new("/usr/bin/dpkg-deb").arg("--field").arg(package)
+            .arg(field)
+            .output().map_err(|error| error.to_string())?;
+        if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != expected {
+            return Err("Загруженный файл не является пакетом Aether для amd64".into());
+        }
+    }
+    let output = Command::new("/usr/bin/dpkg-deb").arg("--field").arg(package).arg("Version")
+        .output().map_err(|error| error.to_string())?;
+    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != expected_version.trim_start_matches('v') {
+        return Err("Версия скачанного DEB не совпадает с версией релиза".into());
+    }
+    execute(Command::new("/usr/bin/dpkg").arg("--install").arg(package))
+        .and_then(|result| if result["ok"] == true { Ok(()) } else {
+            Err(format!("Не удалось установить DEB: {}", result["details"].as_str().unwrap_or_default()))
+        })
+}
+
 fn http_result(mut request: crate::http::Request) -> Result<Value, String> {
     loop {
         if let Some(result) = request.poll()? { return Ok(result); }
@@ -128,40 +162,65 @@ fn release_json(url: &str, accept: &str) -> Result<Value, String> {
 }
 
 fn check_release(current: &str) -> Result<Value, String> {
-    let github = release_json("https://api.github.com/repos/Ulqiorra24/Aether/releases/latest",
-                              "application/vnd.github+json")
-        .and_then(|release| crate::app_data::transform("github_release", &release));
-    let mut release = match github {
-        Ok(release) if release["tag"].as_str().is_some_and(|s| !s.is_empty())
-            && release["url"].as_str().is_some_and(|s| !s.is_empty()) => release,
-        _ => {
-            let fallback = release_json("https://app.mikaela-go.ru/api/release/arch", "application/json")?;
-            let tag = fallback["tag"].as_str().filter(|tag| !tag.trim().is_empty())
-                .ok_or("Сервер не вернул версию")?.trim();
-            json!({"tag": tag, "notes": fallback["release_notes"],
-                "url": format!("https://github.com/Ulqiorra24/Aether/releases/download/{tag}/aether-arch-x86_64.tar.gz")})
+    let deb = Path::new("/usr/share/aether/package-managed").is_file()
+        && (Path::new("/var/lib/dpkg/info/aether.list").is_file()
+            || fs::read_to_string("/usr/share/aether/package-managed").is_ok_and(|s| s.trim() == "deb"));
+    let github_check = thread::spawn(move || release_json("https://api.github.com/repos/Ulqiorra24/Aether/releases/latest",
+                              "application/vnd.github+json").and_then(|release| {
+        let name_matches = |name: &str| if deb {
+            name.starts_with("aether_") && name.ends_with("_amd64.deb")
+        } else { name.ends_with(".tar.gz") };
+        let asset = release["assets"].as_array().and_then(|assets| assets.iter().find(|asset|
+            asset["name"].as_str().is_some_and(name_matches)));
+        let url = asset.and_then(|asset| asset["browser_download_url"].as_str()).unwrap_or_default();
+        let tag = release["tag_name"].as_str().unwrap_or_default();
+        if tag.is_empty() || url.is_empty() { return Err("В релизе не найден пакет для этой установки".into()); }
+        Ok(json!({"tag":tag,"githubUrl":url,"notes":release["body"].as_str().unwrap_or_default()}))
+    }));
+    let site_check = thread::spawn(move || release_json("https://app.mikaela-go.ru/api/release/arch", "application/json")
+        .ok().and_then(|release| {
+            let tag = release["tag"].as_str()?.trim();
+            if tag.is_empty() { return None; }
+            Some(json!({"tag":tag,"siteUrl": if deb { "https://app.mikaela-go.ru/download/deb" }
+                else { "https://app.mikaela-go.ru/download/arch" }, "notes":release["release_notes"]}))
+        }));
+    let github = github_check.join().unwrap_or_else(|_| Err("Ошибка проверки GitHub".into())).ok();
+    let site = site_check.join().unwrap_or(None);
+    let (mut release, github_url, site_url) = match (github, site) {
+        (Some(github), Some(site)) => {
+            let site_is_newer = crate::app_data::transform("newer", &json!({"remote":site["tag"],"current":github["tag"]}))?["newer"] == true;
+            if site_is_newer {
+                (site.clone(), None, site["siteUrl"].as_str().map(str::to_owned))
+            } else if github["tag"] == site["tag"] {
+                (github.clone(), github["githubUrl"].as_str().map(str::to_owned), site["siteUrl"].as_str().map(str::to_owned))
+            } else {
+                (github.clone(), github["githubUrl"].as_str().map(str::to_owned), None)
+            }
         }
+        (Some(github), None) => (github.clone(), github["githubUrl"].as_str().map(str::to_owned), None),
+        (None, Some(site)) => (site.clone(), None, site["siteUrl"].as_str().map(str::to_owned)),
+        (None, None) => return Err("Не удалось получить сведения о релизе с сайта и GitHub".into()),
     };
     let available = crate::app_data::transform("newer", &json!({"remote": release["tag"], "current": current}))?["newer"] == true;
     release["available"] = json!(available);
     if !available { return Ok(release); }
 
-    let github = release["url"].as_str().unwrap_or_default();
-    let custom = "https://app.mikaela-go.ru/download/arch";
     let probe = |url: &str| crate::http::Request::start(&json!({
         "url": url, "method": "HEAD", "timeoutMs": 3000, "followRedirects": true,
         "headers": {"User-Agent": "Aether-Arch-Updater"},
     }));
-    let requests = [probe(github), probe(custom)];
-    let [first, second] = requests.map(|request| {
-        request.and_then(http_result).ok()
+    let candidates: Vec<_> = [github_url, site_url].into_iter().flatten().collect();
+    let mut timings = Vec::new();
+    for url in &candidates {
+        let elapsed = probe(url).and_then(http_result).ok()
             .filter(|result| (200..400).contains(&result["status"].as_u64().unwrap_or(0)))
-            .and_then(|result| result["elapsedMs"].as_i64()).unwrap_or(-1)
-    });
-    let selected = crate::app_data::transform("mirror", &json!({
-        "github": github, "githubPing": first, "custom": custom, "customPing": second,
-    }))?;
-    release["url"] = selected["url"].clone();
+            .and_then(|result| result["elapsedMs"].as_i64()).unwrap_or(-1);
+        timings.push(elapsed);
+    }
+    let chosen = candidates.iter().zip(timings).filter(|(_, ms)| *ms >= 0)
+        .min_by_key(|(_, ms)| *ms).map(|(url, _)| url.clone())
+        .or_else(|| candidates.first().cloned()).unwrap_or_default();
+    release["url"] = json!(chosen);
     Ok(release)
 }
 

@@ -34,6 +34,8 @@ rm -f "$root/dist/aether_${version}_amd64.deb" "$root/dist/aether-$version-1"*.r
 deb="$work/deb"
 mkdir -p "$deb/DEBIAN"
 cp -a "$stage/." "$deb/"
+printf 'deb\n' > "$deb/usr/share/aether/package-managed"
+chmod 644 "$deb/usr/share/aether/package-managed"
 cat > "$deb/DEBIAN/control" <<EOF
 Package: aether
 Version: $version
